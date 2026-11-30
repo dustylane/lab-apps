@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<meta name="theme-color" content="#1f2421">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="description" content="FabCalc — quick CAD, cut lists, buy lists and material pricing for custom wood, metal and lighting fabrication.">
+<title>FabCalc — Fabrication Planner</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <button class="brand" id="btnProjects" title="Projects">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 26V8l8-4 8 4v18" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M12 4v22M20 12h8v14H4" fill="none" stroke="currentColor" stroke-width="2.4"/></svg>
+      <span>FabCalc</span>
+    </button>
+    <input id="projName" class="proj-name" aria-label="Project name" spellcheck="false">
+    <span id="saveState" class="save-state" title="Saved in this browser">●</span>
+    <div class="top-actions">
+      <span id="costPill" class="cost-pill" title="Estimated total — tap for buy list">$0.00</span>
+      <button class="btn ghost" id="btnExport" title="Export / share"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M5 14v6h14v-6" fill="none" stroke="currentColor" stroke-width="2"/></svg><span class="lbl">Export</span></button>
+    </div>
+  </header>
+
+  <nav class="tabs" id="tabs" role="tablist"></nav>
+
+  <main id="views">
+    <section class="view" id="view-design" data-tab="design">
+      <div class="toolbar" id="toolbar"></div>
+      <div class="stage" id="stage">
+        <canvas id="cv"></canvas>
+        <div class="view-switch" id="viewSwitch"></div>
+        <div class="hint" id="hint"></div>
+      </div>
+      <aside class="panel" id="panel">
+        <button class="panel-handle" id="panelHandle" aria-label="Toggle details"><span></span></button>
+        <div class="panel-body" id="panelBody"></div>
+      </aside>
+    </section>
+    <section class="view page" id="view-cuts" data-tab="cuts"></section>
+    <section class="view page" id="view-buy" data-tab="buy"></section>
+    <section class="view page" id="view-light" data-tab="light"></section>
+    <section class="view page" id="view-compare" data-tab="compare"></section>
+    <section class="view page" id="view-suppliers" data-tab="suppliers"></section>
+    <section class="view page" id="view-prices" data-tab="prices"></section>
+    <section class="view page" id="view-settings" data-tab="settings"></section>
+  </main>
+
+  <nav class="bottomnav" id="bottomnav"></nav>
+</div>
+
+<div class="modal-wrap" id="modal" hidden><div class="modal" role="dialog" aria-modal="true"><div class="modal-head"><h2 id="modalTitle"></h2><button class="btn icon" id="modalClose" aria-label="Close">✕</button></div><div class="modal-body" id="modalBody"></div></div></div>
+<div class="toast" id="toast" hidden></div>
+
+<script src="js/core/units.js"></script>
+<script src="js/core/catalog.js"></script>
+<script src="js/core/model.js"></script>
+<script src="js/core/cutopt.js"></script>
+<script src="js/core/lighting.js"></script>
+<script src="js/core/pricing.js"></script>
+<script src="js/core/templates.js"></script>
+<script src="js/ui/render.js"></script>
+<script src="js/ui/app.js"></script>
+</body>
+</html>

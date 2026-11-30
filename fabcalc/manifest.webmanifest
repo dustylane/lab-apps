@@ -1,0 +1,9 @@
+{
+  "name": "FabCalc — Fabrication Planner",
+  "short_name": "FabCalc",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#1f2421",
+  "theme_color": "#1f2421",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

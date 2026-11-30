@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FabCalc self-tests</title>
+<style>
+body{font-family:"Bahnschrift","DIN Alternate",sans-serif;margin:0;padding:20px;background:#f6f3ec;color:#1f2421}
+h1{margin:0 0 4px}.sum{font-size:18px;margin:10px 0 18px;font-weight:700}.ok{color:#2f7d4f}.bad{color:#b8362b}
+.suite{background:#fff;border:1px solid #d6d0c3;border-radius:10px;padding:10px 14px;margin:0 0 10px}
+.suite h2{font-size:15px;margin:0}.fail{margin:6px 0 0 14px;font-family:Consolas,monospace;font-size:13px;white-space:pre-wrap}
+details summary{cursor:pointer}
+</style></head><body>
+<h1>FabCalc self-tests</h1>
+<div class="muted">Runs the same specs as <code>node tests/run-tests.js</code>, inside this browser.</div>
+<div class="sum" id="sum">Running…</div><div id="out"></div>
+<script src="specs.list.js"></script>
+<script>
+(function () {
+  var queue = FC_CORE.map(function (f) { return '../js/core/' + f; }).concat(['harness.js']).concat(FC_SPECS.map(function (f) { return 'specs/' + f; }));
+  var t0 = performance.now();
+  function next() {
+    if (!queue.length) return report();
+    var s = document.createElement('script'); s.src = queue.shift(); s.onload = next;
+    s.onerror = function () { document.getElementById('sum').innerHTML = '<span class="bad">Could not load ' + s.src + '</span>'; };
+    document.body.appendChild(s);
+  }
+  function esc(x) { return String(x).replace(/[&<>]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]; }); }
+  function report() {
+    var r = T.results, by = {}, fails = 0;
+    r.forEach(function (x) { (by[x.suite] = by[x.suite] || []).push(x); if (!x.ok) fails++; });
+    document.getElementById('sum').innerHTML = '<span class="' + (fails ? 'bad' : 'ok') + '">' + (r.length - fails) + ' / ' + r.length + ' passed</span> in ' + Math.round(performance.now() - t0) + ' ms';
+    document.getElementById('out').innerHTML = Object.keys(by).map(function (s) {
+      var xs = by[s], f = xs.filter(function (x) { return !x.ok; });
+      return '<div class="suite"><h2 class="' + (f.length ? 'bad' : 'ok') + '">' + (f.length ? '✗ ' : '✓ ') + esc(s) + ' — ' + (xs.length - f.length) + '/' + xs.length + '</h2>' +
+        f.map(function (x) { return '<div class="fail">✗ ' + esc(x.name) + '\n   ' + esc(x.msg) + '</div>'; }).join('') +
+        '<details><summary class="small">show all</summary>' + xs.map(function (x) { return '<div class="fail ' + (x.ok ? 'ok' : 'bad') + '">' + (x.ok ? '✓ ' : '✗ ') + esc(x.name) + '</div>'; }).join('') + '</details></div>';
+    }).join('');
+    window.__TEST_RESULT__ = { total: r.length, failed: fails };
+  }
+  window.FC = window.FC || {};
+  next();
+})();
+</script></body></html>
