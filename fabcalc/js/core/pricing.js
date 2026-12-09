@@ -189,26 +189,38 @@
       var sqin = 0;
       project.parts.forEach(function (p) {
         if (p.mat.family !== 'wood' && p.mat.family !== 'sheet') return;
-        var z = FC.model.localSize(p); sqin += 2 * (z[0] * z[1] + z[0] * z[2] + z[1] * z[2]);
+        if (p.noFinish || p.roofing) return; // hidden framing, roof decks
+        var z = FC.model.localSize(p);
+        if (p.finishFaces === 1) sqin += Math.max(z[0] * z[1], z[0] * z[2], z[1] * z[2]); // e.g. siding: outside face only
+        else sqin += 2 * (z[0] * z[1] + z[0] * z[2] + z[1] * z[2]);
       });
       if (sqin > 0) {
-        var sqft = sqin / 144, coats = s.finishCoats || 2;
-        var qts = Math.ceil(sqft * coats / C.FINISH.coveragePerQt);
-        var ppq = (cx.prices.finish && cx.prices.finish.pricePerQt) || C.FINISH.pricePerQt;
-        finish = { sqft: Math.round(sqft * 10) / 10, coats: coats, qts: qts, unit: round2(ppq * regionMult(s, 'wood')), total: round2(qts * ppq * regionMult(s, 'wood')) };
+        var sqft = sqin / 144, coats = s.finishCoats || 2, rm = regionMult(s, 'wood');
+        var qts = Math.ceil(sqft * coats / C.FINISH.coveragePerQt - 1e-9);
+        var ppq = ((cx.prices.finish && cx.prices.finish.pricePerQt) || C.FINISH.pricePerQt) * rm;
+        var ppg = ((cx.prices.finish && cx.prices.finish.pricePerGal) || C.FINISH.pricePerGal) * rm;
+        // cheapest mix of gallons and quarts that covers the need
+        var best = null;
+        for (var g = 0; g <= Math.ceil(qts / 4); g++) { var q = Math.max(0, qts - 4 * g), c = g * ppg + q * ppq; if (!best || c < best.c - 1e-9) best = { g: g, q: q, c: c }; }
+        var lines = [];
+        if (best.g) lines.push({ desc: 'Finish / paint — gallon', qty: best.g, unit: round2(ppg), total: round2(best.g * ppg), unitLbl: 'gal' });
+        if (best.q) lines.push({ desc: 'Finish / paint — quart', qty: best.q, unit: round2(ppq), total: round2(best.q * ppq), unitLbl: 'qt' });
+        finish = { sqft: Math.round(sqft * 10) / 10, coats: coats, qts: qts, lines: lines, total: round2(lines.reduce(function (a, l) { return a + l.total; }, 0)) };
       }
     }
 
     var lighting = FC.lighting.analyze(project.parts, cx.prices, s);
+    var roofing = FC.roofing.estimate(project.parts, cx.prices, s);
     var extras = (project.extras || []).map(function (e) { return { desc: e.name, qty: +e.qty || 0, unit: round2(+e.price || 0), total: round2((+e.qty || 0) * (+e.price || 0)), source: e.source || '' }; });
 
     var materials = out.reduce(function (a, g) { return a + g.cost; }, 0);
     var lightingCost = lighting.buy.reduce(function (a, l) { return a + l.total; }, 0);
+    var roofingCost = roofing.buy.reduce(function (a, l) { return a + l.total; }, 0);
     var extrasCost = extras.reduce(function (a, l) { return a + l.total; }, 0);
     var finishCost = finish ? finish.total : 0;
     var deliveries = 0, usedSup = {};
     out.forEach(function (g) { g.buy.forEach(function (l) { (cx.suppliers || []).forEach(function (sp) { if (sp.name === l.source && !usedSup[sp.id]) { usedSup[sp.id] = 1; deliveries += +sp.delivery || 0; } }); }); });
-    var sub = round2(materials + lightingCost + extrasCost + finishCost);
+    var sub = round2(materials + lightingCost + roofingCost + extrasCost + finishCost);
     var cont = round2(sub * (+s.contingency || 0) / 100);
     var tr = taxRate(s);
     var tax = round2((sub + cont) * tr / 100);
@@ -218,9 +230,9 @@
     var total = round2(matTotal + labor + markup);
 
     return {
-      groups: out, finish: finish, lighting: lighting, extras: extras, errors: errors.concat(lighting.errors),
-      warnings: lighting.warnings,
-      totals: { materials: round2(materials), lighting: round2(lightingCost), extras: round2(extrasCost), finish: finishCost, subtotal: sub, contingency: cont, taxRate: tr, tax: tax, delivery: round2(deliveries), materialTotal: matTotal, labor: labor, markup: markup, total: total }
+      groups: out, finish: finish, lighting: lighting, roofing: roofing, extras: extras, errors: errors.concat(lighting.errors, roofing.errors),
+      warnings: lighting.warnings.concat(roofing.warnings),
+      totals: { materials: round2(materials), lighting: round2(lightingCost), roofing: round2(roofingCost), extras: round2(extrasCost), finish: finishCost, subtotal: sub, contingency: cont, taxRate: tr, tax: tax, delivery: round2(deliveries), materialTotal: matTotal, labor: labor, markup: markup, total: total }
     };
   }
 

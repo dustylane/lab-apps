@@ -229,3 +229,5 @@ svg.diagram text { font-family: var(--font-num); }
   .view.page { position: static; overflow: visible; padding: 0; }
   .card { box-shadow: none; break-inside: avoid; }
 }
+
+ul.notes { margin: 0; padding-left: 20px; } ul.notes li { margin: 0 0 8px; line-height: 1.4; }

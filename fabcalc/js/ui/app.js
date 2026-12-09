@@ -421,6 +421,7 @@
       table: '<rect x="14" y="26" width="92" height="7" fill="#5e3b26"/><path d="M20 33v40M100 33v40M20 66h80" stroke="' + ink + '" stroke-width="3" fill="none"/>',
       cabinet: '<rect x="34" y="14" width="52" height="60" fill="#e6cf9f" stroke="' + ink + '" stroke-width="3"/><path d="M34 44h52" stroke="' + ink + '" stroke-width="2"/>',
       ledframe: '<rect x="22" y="20" width="76" height="44" fill="none" stroke="#ffcf7a" stroke-width="10" opacity=".35"/><rect x="22" y="20" width="76" height="44" fill="none" stroke="' + ink + '" stroke-width="3"/>',
+      playhouse: '<path d="M30 30 L94 20 L94 26 L30 36 Z" fill="#3d4146"/><rect x="36" y="33" width="50" height="36" fill="#efe8da"/><path d="M36 33 L86 25 L86 33 Z" fill="#efe8da"/><rect x="36" y="31" width="22" height="38" fill="#d8642b"/><rect x="41" y="46" width="9" height="23" fill="#2e3134"/><path d="M10 74h100M14 62v12M24 62v12M96 62v12M106 62v12M14 64h20M86 64h24" stroke="' + ink + '" stroke-width="2"/>',
       pipeshelf: '<rect x="20" y="28" width="80" height="5" fill="#d8b57d"/><path d="M34 33v0h0M30 33h0" /><rect x="30" y="34" width="6" height="16" fill="' + ink + '"/><rect x="84" y="34" width="6" height="16" fill="' + ink + '"/><rect x="26" y="50" width="14" height="4" fill="' + ink + '"/><rect x="80" y="50" width="14" height="4" fill="' + ink + '"/>' };
     return s + (m[id] || '') + '</svg>';
   }
@@ -455,7 +456,7 @@
     var placeAt = S.project.parts.length ? M.overallBox(S.project.parts).max[0] + 12 : 0;
     function body() {
       return '<p class="muted small">All sizes are finished outside dimensions. Fractions, feet-inches (8\' 6-1/2") and mm all work.</p><div class="grid2">' +
-        t.params.filter(function (p) { if (!p.when) return true; return Object.keys(p.when).every(function (k) { return vals[k] === p.when[k]; }); }).map(function (p) { return paramInput(p, vals[p.k], vals); }).join('') +
+        t.params.filter(function (p) { if (!p.when) return true; return Object.keys(p.when).every(function (k) { var w = p.when[k]; return Array.isArray(w) ? w.indexOf(vals[k]) >= 0 : vals[k] === w; }); }).map(function (p) { return paramInput(p, vals[p.k], vals); }).join('') +
         lenField('Place at X (from left)', '__x', placeAt) + '</div>' +
         '<div class="modal-foot"><button class="btn" data-x="back">Back</button><button class="btn primary" data-x="go">Build it</button></div>';
     }
@@ -479,12 +480,16 @@
           S.project.parts.forEach(function (q) { if (q.group) used[q.group] = 1; });
           var n = 1; while (used[base + ' ' + n]) n++;
           var oldG = r.parts[0] && r.parts[0].group, newG = base + ' ' + n;
-          r.parts.forEach(function (q) { if (q.group === oldG) q.group = newG; if (q.circuit) q.circuit = newG + ' LEDs'; });
+          r.parts.forEach(function (q) { if (q.group && q.group.indexOf(oldG) === 0) q.group = newG + q.group.slice(oldG.length); if (q.circuit && q.kind === 'led') q.circuit = newG + ' LEDs'; });
           var ov = M.findOverlaps(r.parts);
           S.ui.tplVals = S.ui.tplVals || {}; S.ui.tplVals[id] = vals; Store.set('ui', S.ui);
           closeModal(); addParts(r.parts, r.extras, true);
           S.cam3 = R.fit3D(S.project.parts, S.project.site, CW / Math.max(1, CH)); ['front', 'top', 'side'].forEach(function (v) { S.cams[v] = R.fit2D(v, S.project.parts, CW, CH, S.project.site); }); draw();
-          toast((r.notes && r.notes[0]) || ('Added ' + r.parts.length + ' parts'), 4200);
+          if (r.notes && r.notes.length > 2) {
+            S.project.notes = (S.project.notes ? S.project.notes + '\n\n' : '') + newG + ' — build notes:\n• ' + r.notes.join('\n• ');
+            markDirty();
+            modal(newG + ' — build notes', '<p class="muted small">Saved to the project notes (they print with the shop packet).</p><ul class="notes">' + r.notes.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('') + '</ul><div class="modal-foot"><button class="btn primary" id="nOk">Got it</button></div>', function (b) { $('#nOk', b).onclick = closeModal; });
+          } else toast((r.notes && r.notes[0]) || ('Added ' + r.parts.length + ' parts'), 4200);
           if (ov.length) toast('Check: ' + ov.length + ' overlapping parts (' + ov[0][0].name + ' × ' + ov[0][1].name + ')', 5000);
         } catch (e) { console.error(e); toast('Could not build: ' + e.message); }
       };
@@ -583,6 +588,12 @@
     h += '<div class="grid2">' + lenField(isPanel ? 'Length' : 'Length', 'L', p.L) + (isPanel && !formed ? lenField('Width', 'W', p.W) : '') + '</div>';
     h += rotSeg(p);
     h += '<div class="grid3">' + lenField('X (left)', 'pos.0', b.min[0]) + lenField('Y (front)', 'pos.1', b.min[1]) + lenField('Z (bottom)', 'pos.2', b.min[2]) + '</div>';
+    var tiltDeg = p.tilt || 0, pitch = Math.abs(Math.tan(tiltDeg * Math.PI / 180)) * 12;
+    h += '<div class="grid2"><label class="f"><span>Slope front–back (°)</span><input type="number" step="0.5" min="-75" max="75" data-tilt value="' + (Math.round(tiltDeg * 100) / 100) + '"></label><div class="f"><span class="small muted" style="display:block;font-weight:600;text-transform:uppercase;font-size:12px;margin-bottom:4px">Paint</span><div style="display:flex;gap:6px;align-items:center"><input type="color" data-paint value="' + (p.paint || M.partColor(p)) + '" style="width:52px;min-height:40px;padding:2px">' + (p.paint ? '<button class="btn sm" data-act="unpaint">Natural</button>' : '<span class="small muted">natural</span>') + '</div></div></div>';
+    if (tiltDeg) h += '<p class="small muted" style="margin:-4px 0 10px">≈ ' + pitch.toFixed(2) + ':12 pitch</p>';
+    if (p.taper) h += '<p class="small muted" style="margin:-4px 0 10px">Angle-cut: ' + fmtL(p.taper.a) + ' → ' + fmtL(p.taper.b) + '</p>';
+    if (p.roofing) h += '<label class="f"><span>Roofing on this deck</span><select data-roofing>' + opt('shingle', 'Asphalt shingles', p.roofing.type) + opt('metal', 'Corrugated metal', p.roofing.type) + opt('none', 'None (just the deck)') + '</select></label>';
+    else if (p.kind === 'panel' && p.mat.family === 'sheet') h += '<label class="check"><input type="checkbox" data-isroof> This panel is a roof deck (add roofing)</label>';
     if (p.kind === 'linear') h += '<label class="f"><span>Ends</span><select data-ends>' + opt('', 'Square cut', p.ends || '') + opt('miter1', '45° one end', p.ends) + opt('miter2', '45° both ends (length = long point)', p.ends) + '</select></label>';
     h += '<label class="f"><span>Note (prints on cut list)</span><input data-note value="' + esc(p.note || '') + '"></label>';
     h += '<div class="btn-row"><button class="btn" data-act="dup">Duplicate</button><button class="btn" data-act="array">Array…</button><button class="btn" data-act="rotz">Rotate 90°</button>' + (p.group ? '<button class="btn" data-act="selgroup">Select group</button>' : '') + '<button class="btn danger" data-act="del">Delete</button></div>';
@@ -613,7 +624,7 @@
         if (k.indexOf('gpos.') === 0) { var ax = +k.slice(5), ob = M.overallBox(ps), d = v - ob.min[ax]; edit(function () { ps.forEach(function (q) { q.pos[ax] += d; }); }, true); return; }
         if (!p) return;
         if (k === 'L' || k === 'W') { if (v <= 0) return toast('Must be greater than zero'); edit(function () { p[k] = v; }); return; }
-        if (k.indexOf('pos.') === 0) { var ax2 = +k.slice(4); edit(function () { p.pos[ax2] = v; }, true); return; }
+        if (k.indexOf('pos.') === 0) { var ax2 = +k.slice(4), bm = M.bbox(p).min[ax2]; edit(function () { p.pos[ax2] += v - bm; }, true); return; }
         if (k === 'mat.width') { if (v <= 0) return; edit(function () { p.mat.width = v; }); return; }
         if (k.indexOf('leg.') === 0) { var i = +k.slice(4); if (v <= 0) return; edit(function () { p.form.legs[i] = v; }); return; }
         if (k === 'form.r') { edit(function () { p.form.r = Math.max(0, v); }); return; }
@@ -648,6 +659,10 @@
     var kf = $('[data-kf]', body); if (kf) kf.onchange = function () { var v = parseFloat(kf.value); if (v > 0 && v < 1) edit(function () { p.form.k = v; }); };
     var grain = $('[data-grain]', body); if (grain) grain.onchange = function () { edit(function () { p.grainLock = grain.checked; }, true); };
     var feed = $('[data-feed]', body); if (feed) feed.onchange = function () { edit(function () { p.feedFt = Math.max(0, parseFloat(feed.value) || 0); }, true); };
+    var tiltIn = $('[data-tilt]', body); if (tiltIn) tiltIn.onchange = function () { var v = parseFloat(tiltIn.value); if (!(Math.abs(v) <= 75)) { tiltIn.classList.add('bad'); return; } edit(function () { if (v) p.tilt = v; else delete p.tilt; }); };
+    var paintIn = $('[data-paint]', body); if (paintIn) paintIn.onchange = function () { edit(function () { p.paint = paintIn.value; }); };
+    var roofSel = $('[data-roofing]', body); if (roofSel) roofSel.onchange = function () { edit(function () { if (roofSel.value === 'none') delete p.roofing; else p.roofing.type = roofSel.value; }); };
+    var isRoof = $('[data-isroof]', body); if (isRoof) isRoof.onchange = function () { edit(function () { if (isRoof.checked) p.roofing = { type: 'shingle' }; }); };
     var circ = $('[data-circuit]', body); if (circ) circ.onchange = function () { edit(function () { p.circuit = circ.value.trim() || undefined; }, true); };
   }
 
@@ -666,6 +681,7 @@
       case 'clientshot': clientRenderModal(); break;
       case 'turn': { var p = selParts()[0]; if (p) { pushUndo(); p.rot = p.rot[0] + p.rot[2] + p.rot[1]; changed(); } break; }
       case 'selgroup': { var q = selParts()[0]; if (q && q.group) { S.project.parts.forEach(function (x) { if (x.group === q.group) S.selected.add(x.id); }); renderPanel(); draw(); } break; }
+      case 'unpaint': { var u = selParts()[0]; if (u) { pushUndo(); delete u.paint; changed(); } break; }
       case 'clearsel': S.selected.clear(); renderPanel(); draw(); break;
       case 'addOpening': pushUndo(); S.project.site.openings.push({ name: 'Outlet', x: 12, z: 12, w: 3, h: 4.5 }); changed(); break;
     }
@@ -758,7 +774,8 @@
     var rows = [];
     c.groups.forEach(function (g) { g.buy.forEach(function (l) { rows.push({ cat: g.category, desc: l.desc, qty: l.qty, unit: l.unit, total: l.total, source: l.source }); }); });
     c.lighting.buy.forEach(function (l) { rows.push({ cat: 'lighting', desc: l.desc, qty: l.qty, unit: l.unit, total: l.total, source: l.source, perFt: l.perFt }); });
-    if (c.finish) rows.push({ cat: 'finish', desc: 'Finish (' + c.finish.sqft + ' sq ft × ' + c.finish.coats + ' coats)', qty: c.finish.qts, unit: c.finish.unit, total: c.finish.total, source: 'Market est.', unitLbl: 'qt' });
+    (c.roofing ? c.roofing.buy : []).forEach(function (l) { rows.push({ cat: 'roofing', desc: l.desc + (l.note ? ' (' + l.note + ')' : ''), qty: l.qty, unit: l.unit, total: l.total, source: l.source }); });
+    if (c.finish) c.finish.lines.forEach(function (l) { rows.push({ cat: 'finish', desc: l.desc + ' (' + c.finish.sqft + ' sq ft × ' + c.finish.coats + ' coats)', qty: l.qty, unit: l.unit, total: l.total, source: 'Market est.', unitLbl: l.unitLbl }); });
     return rows;
   }
   function renderBuy() {
@@ -791,7 +808,7 @@
       '<div class="grid2"><label class="f"><span>Contingency %</span><input type="number" step="1" min="0" data-s="contingency" value="' + s.contingency + '"></label><label class="f"><span>Markup %</span><input type="number" step="1" min="0" data-s="markup" value="' + s.markup + '"></label>' +
       '<label class="f"><span>Labor hours</span><input type="number" step="0.5" min="0" data-s="laborHours" value="' + s.laborHours + '"></label><label class="f"><span>Labor $/hr</span><input type="number" step="1" min="0" data-s="laborRate" value="' + s.laborRate + '"></label></div>' +
       '</div><div class="totals">' +
-      row('Lumber, sheet & metal stock', t.materials) + (t.lighting ? row('Lighting (drivers, wire)', t.lighting) : '') + (t.finish ? row('Finish', t.finish) : '') + (t.extras ? row('Hardware & other', t.extras) : '') +
+      row('Lumber, sheet & metal stock', t.materials) + (t.lighting ? row('Lighting (drivers, wire)', t.lighting) : '') + (t.roofing ? row('Roofing', t.roofing) : '') + (t.finish ? row('Finish', t.finish) : '') + (t.extras ? row('Hardware & other', t.extras) : '') +
       row('Subtotal', t.subtotal) + (t.contingency ? row('Contingency ' + s.contingency + '%', t.contingency) : '') + (s.useTax ? row('Sales tax ' + t.taxRate + '%', t.tax) : '') + (t.delivery ? row('Supplier delivery', t.delivery) : '') +
       row('Materials total', t.materialTotal) + (t.labor ? row('Labor ' + s.laborHours + ' h × ' + money(s.laborRate), t.labor) : '') + (t.markup ? row('Markup ' + s.markup + '%', t.markup) : '') +
       '<div class="row grand"><span>' + (t.labor || t.markup ? 'Quote total' : 'Total') + '</span><b>' + money(t.total) + '</b></div></div></div>' +
@@ -996,7 +1013,8 @@
       Object.keys(P.wire).map(function (k) { return '<tr><td>' + k + '/2 LV wire per ft</td><td class="n">' + inp('wire.' + k, P.wire[k]) + '</td></tr>'; }).join('') +
       '</tbody></table></div></div>';
     h += '<div class="card"><h3 style="margin-top:0">Pipe fittings (black / galvanized), each</h3><div class="tablewrap"><table class="t"><thead><tr><th>Fitting</th>' + Object.keys(C.PIPE40).map(function (n) { return '<th class="n">' + n + '"</th>'; }).join('') + '</tr></thead><tbody>' + Object.keys(C.FITTINGS).map(function (k) { return '<tr><td>' + esc(C.FITTINGS[k].label) + '</td>' + Object.keys(C.PIPE40).map(function (n) { return '<td class="n">' + inp('fitting.' + k + '.' + n, P.fitting[k][n]) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div></div>';
-    h += '<div class="card"><h3 style="margin-top:0">Hardware & finish</h3><div class="tablewrap"><table class="t"><tbody>' + Object.keys(C.HARDWARE).map(function (k) { return '<tr><td>' + esc(C.HARDWARE[k].label) + '</td><td class="n">' + inp('hardware.' + k, P.hardware[k]) + '</td></tr>'; }).join('') + '<tr><td>Finish (per quart, ~125 sq ft/coat)</td><td class="n">' + inp('finish.pricePerQt', P.finish.pricePerQt) + '</td></tr></tbody></table></div></div>';
+    h += '<div class="card"><h3 style="margin-top:0">Hardware & finish</h3><div class="tablewrap"><table class="t"><tbody>' + Object.keys(C.HARDWARE).map(function (k) { return '<tr><td>' + esc(C.HARDWARE[k].label) + '</td><td class="n">' + inp('hardware.' + k, P.hardware[k]) + '</td></tr>'; }).join('') + '<tr><td>Finish / exterior paint — quart (~100 sq ft/coat)</td><td class="n">' + inp('finish.pricePerQt', P.finish.pricePerQt) + '</td></tr><tr><td>Finish / exterior paint — gallon</td><td class="n">' + inp('finish.pricePerGal', P.finish.pricePerGal != null ? P.finish.pricePerGal : C.FINISH.pricePerGal) + '</td></tr></tbody></table></div></div>' +
+      '<div class="card"><h3 style="margin-top:0">Roofing</h3><div class="tablewrap"><table class="t"><tbody>' + Object.keys(C.ROOFING).map(function (k) { return '<tr><td>' + esc(C.ROOFING[k].label) + '</td><td class="n">' + inp('roofing.' + k, P.roofing && P.roofing[k] != null ? P.roofing[k] : C.ROOFING[k].price) + '</td></tr>'; }).join('') + '</tbody></table></div></div>';
     h += '</div>';
     v.innerHTML = h;
     $$('[data-pr]', v).forEach(function (i) {
@@ -1195,15 +1213,19 @@
     var rx = leftW, rw = W - leftW, eh = Math.round(bodyH * (o.compact ? 1 : 0.62));
     var c2 = document.createElement('canvas'); c2.width = rw; c2.height = eh; var g2 = c2.getContext('2d'); g2.scale(k, k);
     var cam2 = R.fit2D('front', ps, rw / k, eh / k, { show: false }, 60);
-    R.draw2D(g2, rw / k, eh / k, { view: 'front', cam: cam2, parts: ps, selected: new Set(), site: { show: false }, fmtOpts: fmtOpts() });
+    R.draw2D(g2, rw / k, eh / k, { view: 'front', cam: cam2, parts: ps, selected: new Set(), site: { show: false }, fmtOpts: fmtOpts(), clipGround: true });
     g.drawImage(c2, rx, head, rw, eh);
     g.strokeStyle = '#d6d0c3'; g.lineWidth = 2; g.beginPath(); g.moveTo(leftW, head); g.lineTo(leftW, head + bodyH); g.stroke();
     if (!o.compact) {
       var y = head + eh + 34, fam = getComputedStyle(document.body).fontFamily;
       g.fillStyle = '#1f2421'; g.font = '700 22px ' + fam; g.fillText('Overall  ' + fmtL(ob.max[0] - ob.min[0]) + ' W × ' + fmtL(ob.max[1] - ob.min[1]) + ' D × ' + fmtL(ob.max[2] - ob.min[2]) + ' H', rx + 24, y);
       g.font = '18px ' + fam; g.fillStyle = '#4f5650';
-      var mats = {}; ps.forEach(function (p) { var l = M.materialLabel(p.mat).replace(/ — .*$/, ''); mats[l] = M.partColor(p); });
-      Object.keys(mats).slice(0, 7).forEach(function (l, i) { var yy = y + 34 + i * 28; g.fillStyle = mats[l]; g.fillRect(rx + 24, yy - 15, 18, 18); g.fillStyle = '#4f5650'; g.fillText(l, rx + 52, yy); });
+      var mats = {}; ps.forEach(function (p) {
+        if (p.noFinish) return; // hidden framing isn't something the client sees
+        var l = p.roofing ? (p.roofing.type === 'metal' ? 'Corrugated metal roof' : 'Asphalt shingle roof') : M.materialLabel(p.mat).replace(/ — .*$/, '').replace(/ \(ground contact\)/, '').replace(/ \d+x\d+$/, '') + (p.paint ? ', painted' : '');
+        var col = M.partColor(p); if (!Object.keys(mats).some(function (k) { return k.split('|')[0] === l && mats[k] === col; })) mats[l + '|' + col] = col;
+      });
+      Object.keys(mats).slice(0, 7).forEach(function (l, i) { var yy = y + 34 + i * 28; g.fillStyle = mats[l]; g.fillRect(rx + 24, yy - 15, 18, 18); g.strokeStyle = 'rgba(0,0,0,.25)'; g.strokeRect(rx + 24.5, yy - 14.5, 17, 17); g.fillStyle = '#4f5650'; g.fillText(l.split('|')[0], rx + 52, yy); });
       g.fillStyle = '#1f2421'; g.fillRect(0, H - foot, W, foot);
       g.fillStyle = '#f1ede4'; g.font = '600 20px ' + fam;
       if (o.price && S.calc) g.fillText((o.priceLabel || 'Estimate') + ':  ' + money(o.priceKind === 'materials' ? S.calc.totals.materialTotal : S.calc.totals.total), 28, H - foot / 2 + 7);

@@ -11,7 +11,7 @@ Plain HTML/JavaScript. No install, no build step, no server required.
   **Export → Project file** and **Projects → Open file**. Use **Settings → Download full backup** now and then.
 
 ## Typical flow (e.g. an 8 ft walnut + steel bookshelf)
-1. **Design → Template → Bookshelf.** Enter W/H/D, shelf count, frame tube, shelf wood. Sizes accept `8'`, `96`, `7' 11-1/2"`, `2440mm`, and math such as `96 - 1-1/2`.
+1. **Design → Template** — bookshelf, wall shelf, table, cabinet, LED halo frame, pipe shelf, or the **mid-century toddler playhouse + fence** (skillion roof, shingles or corrugated metal, PT base, T1-11, color schemes, build/safety notes). Example: **Bookshelf.** Enter W/H/D, shelf count, frame tube, shelf wood. Sizes accept `8'`, `96`, `7' 11-1/2"`, `2440mm`, and math such as `96 - 1-1/2`.
 2. Adjust in **3D / Front / Top / Side**. Tap a part to edit it (tap again to select its whole assembly). Drag in 2D views to move it, with snap to grid and to edges.
    Turn on **Room** to place it on a wall with outlets/windows and see clearances.
 3. **Cut list:** every cut is marked (A, B, C…) and laid out on stock bars and sheets, with kerf, end trim and grain direction, at the lowest material cost.
@@ -29,6 +29,8 @@ Supplier stock becomes the default for cut optimization and pricing. Each price 
 - Metal weights come from the cross-section and density, with standard corner radii for tube. They're tested against published mill tables (within 2.5%).
 - Board feet use nominal size (1x12x8' = 8 BF). Hardwood S4S is assumed: 4/4 → 3/4", 5/4 → 1".
 - Sheet-metal bends use a 90° bend deduction (default inside radius = t, K = 0.44). Pipe arms in the pipe-shelf template include approximate NPT thread makeup.
+- Sloped and angle-cut parts (rafters, side-wall studs, siding) are modeled exactly; collisions are checked with a true convex-solid test, so contacts are verified to 1/1000".
+- Roofing: shingle bundles (+15% for starter/cap/waste), felt (doubled under 4:12), drip edge, nails; or corrugated metal panels (24" coverage) with screws and closures. Minimum slopes follow IRC R905.2.2 (shingles) and R905.10.2 (metal).
 - Lighting: LED strips are cut to their cut marks. Drivers are loaded to ≤ 80% and stay Class 2 (≤ 96 W) where possible. Feed wire is sized for ≤ 3% voltage drop.
   Mains wiring must follow NEC/local code.
 - Tax rates are defaults (Phoenix 9.1%, etc.). Confirm current rates with AZ DOR before quoting.
@@ -50,7 +52,7 @@ Supplier stock becomes the default for cut optimization and pricing. Each price 
 ```
 index.html            app shell
 css/app.css           responsive styles (desktop / tablet / phone)
-js/core/*.js          engine — units, catalog, model, cutopt, lighting, pricing, templates (shared with tests)
+js/core/*.js          engine — units, catalog, model, cutopt, lighting, roofing, pricing, templates (shared with tests)
 js/ui/render.js       2D/3D canvas renderer
 js/ui/app.js          UI, persistence, export
 tests/                harness, specs, browser runner, UI smoke test

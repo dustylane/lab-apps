@@ -57,13 +57,11 @@
     v[AX[rot[0]]] = l; v[AX[rot[1]]] = w; v[AX[rot[2]]] = t;
     return v;
   }
-  function worldSize(p) { var s = localSize(p); return toWorld(p.rot || 'XYZ', s[0], s[1], s[2]); }
-  function bbox(p) {
-    var s = worldSize(p);
-    return { min: p.pos.slice(), max: [p.pos[0] + s[0], p.pos[1] + s[1], p.pos[2] + s[2]] };
-  }
+  function worldSize(p) { var b = bbox(p); return [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]]; }
 
   function partColor(p) {
+    if (p.paint) return p.paint;
+    if (p.roofing) return p.roofing.type === 'metal' ? '#9aa3a8' : (p.roofing.color || '#3f4448');
     var m = p.mat;
     if (m.family === 'wood') return (C.WOOD[m.species] || {}).color || '#c9a46c';
     if (m.family === 'sheet') return (C.SHEETS[m.product] || {}).color || '#d8c09a';
@@ -72,30 +70,109 @@
     return '#999';
   }
 
-  /** Renderable boxes (formed sheet metal yields several). Each: {min,max,color,emissive} */
+  /** Solids for rendering & collision. Each solid is a convex hexahedron:
+   *  {corners:[8 × [x,y,z]], min, max, color, emissive, aligned, part}
+   *  Corner index bits: 4 = far end of length (L), 2 = far side of width (W), 1 = far side of thickness (T).
+   *  p.taper = {axis:'W'|'T', a, b}: length is `a` at the near side of that axis and `b` at the far side (angle-cut end).
+   *  p.tilt  = degrees of rotation about the world X axis through p.pos (+ raises the +Y end) — sloped rafters, roof decks. */
   function renderBoxes(p) {
-    var color = partColor(p);
-    var rot = p.rot || 'XYZ';
-    function box(l0, w0, t0, l1, w1, t1, extra) {
-      var a = toWorld(rot, l0, w0, t0), b = toWorld(rot, l1, w1, t1);
-      var o = { min: [p.pos[0] + a[0], p.pos[1] + a[1], p.pos[2] + a[2]], max: [p.pos[0] + b[0], p.pos[1] + b[1], p.pos[2] + b[2]], color: color, part: p.id };
+    var color = partColor(p), rot = p.rot || 'XYZ';
+    var th = (p.tilt || 0) * Math.PI / 180, ct = Math.cos(th), st = Math.sin(th);
+    function solid(l0, w0, t0, l1, w1, t1, extra, taper) {
+      var cs = [], mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+      for (var i = 0; i < 8; i++) {
+        var li = i & 4, wi = i & 2, ti = i & 1, l = li ? l1 : l0;
+        if (li && taper) l = l0 + ((taper.axis === 'W' ? wi : ti) ? taper.b : taper.a);
+        var v = toWorld(rot, l, wi ? w1 : w0, ti ? t1 : t0);
+        var x = p.pos[0] + v[0], y = v[1], z = v[2];
+        if (th) { var y2 = y * ct - z * st, z2 = y * st + z * ct; y = y2; z = z2; }
+        var c = [x, p.pos[1] + y, p.pos[2] + z];
+        cs.push(c);
+        for (var k = 0; k < 3; k++) { if (c[k] < mn[k]) mn[k] = c[k]; if (c[k] > mx[k]) mx[k] = c[k]; }
+      }
+      var o = { corners: cs, min: mn, max: mx, color: color, part: p.id, aligned: !th && !taper };
       if (extra) Object.assign(o, extra);
       return o;
     }
     if (p.kind === 'panel' && p.mat.family === 'sm' && p.form && p.form.legs && p.form.legs.length > 1) {
       var t = smThick(p.mat.alloy, p.mat.gauge), legs = p.form.legs;
-      if (legs.length === 2) return [box(0, 0, 0, p.L, legs[0], t), box(0, legs[0] - t, 0, p.L, legs[0], legs[1])];
-      return [box(0, 0, 0, p.L, legs[1], t), box(0, 0, 0, p.L, t, legs[0]), box(0, legs[1] - t, 0, p.L, legs[1], legs[2])];
+      if (legs.length === 2) return [solid(0, 0, 0, p.L, legs[0], t), solid(0, legs[0] - t, 0, p.L, legs[0], legs[1])];
+      return [solid(0, 0, 0, p.L, legs[1], t), solid(0, 0, 0, p.L, t, legs[0]), solid(0, legs[1] - t, 0, p.L, legs[1], legs[2])];
     }
     if (p.kind === 'led') {
       var s = localSize(p), out = [];
       var hasCh = p.mat.channel && p.mat.channel !== 'none';
-      if (hasCh) out.push(box(0, 0, 0, p.L, s[1], s[2], { color: '#c9ced3' }));
-      out.push(box(0, s[1] * 0.25, hasCh ? s[2] * 0.9 : 0, p.L, s[1] * 0.75, s[2] * (hasCh ? 1.0 : 1), { emissive: true, color: color }));
+      if (hasCh) out.push(solid(0, 0, 0, p.L, s[1], s[2], { color: '#c9ced3' }));
+      out.push(solid(0, s[1] * 0.25, hasCh ? s[2] * 0.9 : 0, p.L, s[1] * 0.75, s[2] * (hasCh ? 1.0 : 1), { emissive: true, color: color }));
       return out;
     }
-    var ls = localSize(p);
-    return [box(0, 0, 0, ls[0], ls[1], ls[2])];
+    var ls = localSize(p), tp = validTaper(p);
+    if (p.kind === 'panel' && p.holes && p.holes.length && (!tp || tp.axis === 'W')) return holeSolids(p, ls, tp, solid);
+    return [solid(0, 0, 0, ls[0], ls[1], ls[2], null, tp)];
+  }
+  /** Panel with rectangular cut-outs (doors/windows): split into solid strips around the holes.
+   *  holes: [{l0,l1,w0,w1}] in the panel's own length/width coordinates. Cut list still uses the full blank. */
+  function holeSolids(p, ls, tp, solid) {
+    var L = ls[0], Wd = ls[1], T = ls[2];
+    function top(w) { return tp ? tp.a + (tp.b - tp.a) * w / Wd : L; }
+    var hs = p.holes.map(function (h) { return { l0: Math.max(0, h.l0), l1: Math.min(L, h.l1), w0: Math.max(0, h.w0), w1: Math.min(Wd, h.w1) }; })
+      .filter(function (h) { return h.l1 > h.l0 && h.w1 > h.w0; }).sort(function (a, b) { return a.w0 - b.w0; });
+    var cuts = [0, Wd]; hs.forEach(function (h) { cuts.push(h.w0, h.w1); });
+    cuts = cuts.filter(function (v, i, a) { return a.indexOf(v) === i; }).sort(function (a, b) { return a - b; });
+    var out = [];
+    for (var i = 0; i < cuts.length - 1; i++) {
+      var w0 = cuts[i], w1 = cuts[i + 1]; if (w1 - w0 < 1e-6) continue;
+      var mid = (w0 + w1) / 2, inCol = hs.filter(function (h) { return h.w0 <= mid && h.w1 >= mid; }).sort(function (a, b) { return a.l0 - b.l0; });
+      var l = 0;
+      inCol.forEach(function (h) { if (h.l0 - l > 1e-6) out.push(solid(l, w0, 0, h.l0, w1, T)); l = Math.max(l, h.l1); });
+      var ta = top(w0) - l, tb = top(w1) - l;
+      if (ta > 1e-6 || tb > 1e-6) out.push(tp ? solid(l, w0, 0, l + Math.max(ta, tb), w1, T, null, { axis: 'W', a: Math.max(ta, 1e-3), b: Math.max(tb, 1e-3) }) : solid(l, w0, 0, L, w1, T));
+    }
+    return out;
+  }
+  function validTaper(p) { var t = p.taper; return t && (t.axis === 'W' || t.axis === 'T') && t.a > 0 && t.b > 0 ? t : null; }
+  function bbox(p) {
+    var mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+    renderBoxes(p).forEach(function (s) { for (var k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], s.min[k]); mx[k] = Math.max(mx[k], s.max[k]); } });
+    return { min: mn, max: mx };
+  }
+
+  // ---------- exact convex collision (separating axis theorem) ----------
+  var FACE_IDX = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]];
+  var EDGE_IDX = [[0, 4], [1, 5], [2, 6], [3, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 1], [2, 3], [4, 5], [6, 7]];
+  function vsub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+  function vcross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+  function vnorm(a) { var l = Math.hypot(a[0], a[1], a[2]); return l < 1e-9 ? null : [a[0] / l, a[1] / l, a[2] / l]; }
+  function faceNormal(cs, f) { // Newell's method — robust for tapered (non-planar-safe) quads
+    var n = [0, 0, 0];
+    for (var i = 0; i < 4; i++) { var a = cs[f[i]], b = cs[f[(i + 1) % 4]]; n[0] += (a[1] - b[1]) * (a[2] + b[2]); n[1] += (a[2] - b[2]) * (a[0] + b[0]); n[2] += (a[0] - b[0]) * (a[1] + b[1]); }
+    return vnorm(n);
+  }
+  /** Penetration depth of two convex solids (>0 means they interpenetrate by at least that much on every axis). */
+  function penetration(A, B) {
+    var axes = [];
+    [A, B].forEach(function (S) { FACE_IDX.forEach(function (f) { var n = faceNormal(S.corners, f); if (n) axes.push(n); }); });
+    var ea = EDGE_IDX.map(function (e) { return vnorm(vsub(A.corners[e[1]], A.corners[e[0]])); }).filter(Boolean);
+    var eb = EDGE_IDX.map(function (e) { return vnorm(vsub(B.corners[e[1]], B.corners[e[0]])); }).filter(Boolean);
+    ea.forEach(function (a) { eb.forEach(function (b) { var c = vnorm(vcross(a, b)); if (c) axes.push(c); }); });
+    var minOv = Infinity;
+    for (var i = 0; i < axes.length; i++) {
+      var ax = axes[i], a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+      for (var j = 0; j < 8; j++) {
+        var pa = A.corners[j][0] * ax[0] + A.corners[j][1] * ax[1] + A.corners[j][2] * ax[2];
+        var pb = B.corners[j][0] * ax[0] + B.corners[j][1] * ax[1] + B.corners[j][2] * ax[2];
+        if (pa < a0) a0 = pa; if (pa > a1) a1 = pa; if (pb < b0) b0 = pb; if (pb > b1) b1 = pb;
+      }
+      var ov = Math.min(a1, b1) - Math.max(a0, b0);
+      if (ov < minOv) minOv = ov;
+      if (minOv <= 0) return minOv;
+    }
+    return minOv;
+  }
+  function solidsCollide(A, B, tol) {
+    for (var k = 0; k < 3; k++) if (Math.min(A.max[k], B.max[k]) - Math.max(A.min[k], B.min[k]) <= tol) return false;
+    if (A.aligned && B.aligned) return true;
+    return penetration(A, B) > tol;
   }
 
   function materialLabel(m) {
@@ -116,6 +193,11 @@
     if (opts.group) p.group = opts.group;
     if (opts.ends) p.ends = opts.ends;
     if (opts.note) p.note = opts.note;
+    if (opts.tilt) p.tilt = opts.tilt;
+    if (opts.taper) p.taper = opts.taper;
+    if (opts.paint) p.paint = opts.paint;
+    if (opts.roofing) p.roofing = opts.roofing;
+    if (opts.noFinish) p.noFinish = true;
     if (kind === 'led') { p.feedFt = opts.feedFt == null ? 10 : opts.feedFt; }
     return p;
   }
@@ -130,7 +212,22 @@
 
   // ---------- cut pieces & stock keys ----------
   /** Returns list of cut-list pieces for a part: [{key, type:'linear'|'sheet', len | w,h, canRotate, note, ...}] */
+  function cutNotes(p) {
+    var n = [], t = validTaper(p);
+    if (t) {
+      var ls = localSize(p), across = t.axis === 'W' ? ls[1] : ls[2];
+      var deg = Math.atan(Math.abs(t.a - t.b) / across) * 180 / Math.PI;
+      n.push((p.kind === 'panel' ? 'cut edge on slope ' : 'angle-cut end ') + deg.toFixed(1) + '°: long ' + FC.units.fmt(Math.max(t.a, t.b), { style: 'in' }) + ' / short ' + FC.units.fmt(Math.min(t.a, t.b), { style: 'in' }));
+    }
+    if (p.note) n.push(p.note);
+    return n.join('; ');
+  }
   function piecesFor(p) {
+    var r = piecesFor0(p), cn = cutNotes(p);
+    if (cn) r.forEach(function (pc) { pc.note = [pc.note, cn].filter(Boolean).join('; '); });
+    return r;
+  }
+  function piecesFor0(p) {
     var m = p.mat, out = [];
     var base = { partId: p.id, name: p.name, group: p.group || '' };
     if (p.kind === 'linear' && m.family === 'wood') {
@@ -205,18 +302,20 @@
     if (!parts.length) return { min: [0, 0, 0], max: [0, 0, 0] };
     var mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
     parts.forEach(function (p) { var b = bbox(p); for (var i = 0; i < 3; i++) { mn[i] = Math.min(mn[i], b.min[i]); mx[i] = Math.max(mx[i], b.max[i]); } });
+    if (mn[2] < 0 && mx[2] > 0) mn[2] = 0; // parts set below grade (fence posts) don't count toward overall height
     return { min: mn, max: mx };
   }
 
-  /** Pairs of parts whose boxes interpenetrate by more than tol (touching is fine). Skips LEDs and mitered parts. */
+  /** Pairs of parts that interpenetrate by more than tol (touching is fine). Exact for sloped/angle-cut parts.
+   *  Skips LEDs, mitered ends and formed sheet metal (their simplified shapes overlap by design). */
   function findOverlaps(parts, tol) {
     tol = tol == null ? 1 / 64 : tol;
-    var out = [], list = parts.filter(function (p) { return p.kind !== 'led' && !(p.ends && /miter/.test(p.ends)) && !(p.mat.family === 'sm' && p.form); });
-    var boxes = list.map(bbox);
+    var list = parts.filter(function (p) { return p.kind !== 'led' && !(p.ends && /miter/.test(p.ends)) && !(p.mat.family === 'sm' && p.form); });
+    var sol = list.map(function (p) { return renderBoxes(p); }), out = [];
     for (var i = 0; i < list.length; i++) for (var j = i + 1; j < list.length; j++) {
-      var a = boxes[i], b = boxes[j], ok = true;
-      for (var k = 0; k < 3; k++) { var ov = Math.min(a.max[k], b.max[k]) - Math.max(a.min[k], b.min[k]); if (ov <= tol) { ok = false; break; } }
-      if (ok) out.push([list[i], list[j]]);
+      var hit = false;
+      for (var a = 0; a < sol[i].length && !hit; a++) for (var b = 0; b < sol[j].length && !hit; b++) if (solidsCollide(sol[i][a], sol[j][b], tol)) hit = true;
+      if (hit) out.push([list[i], list[j]]);
     }
     return out;
   }
@@ -259,6 +358,7 @@
   FC.model = {
     ROTS: ROTS, uid: uid, bendDeduction: bendDeduction, flatWidth: flatWidth, smThick: smThick,
     localSize: localSize, worldSize: worldSize, bbox: bbox, renderBoxes: renderBoxes, partColor: partColor,
+    penetration: penetration, solidsCollide: solidsCollide, FACE_IDX: FACE_IDX, faceNormal: faceNormal,
     materialLabel: materialLabel, makePart: makePart, piecesFor: piecesFor, swapMaterial: swapMaterial,
     overallBox: overallBox, findOverlaps: findOverlaps, newProject: newProject, defaultSettings: defaultSettings, migrate: migrate,
     serialize: serialize, deserialize: deserialize

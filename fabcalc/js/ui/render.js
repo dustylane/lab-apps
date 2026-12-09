@@ -16,6 +16,15 @@
   };
   function view2D(name) { return VIEWS[name]; }
 
+  function hull(pts) { // monotone chain convex hull (2D)
+    pts = pts.slice().sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
+    if (pts.length < 3) return pts;
+    function cr(o, a, b) { return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); }
+    var lo = [], up = [];
+    pts.forEach(function (p) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); });
+    for (var i = pts.length - 1; i >= 0; i--) { var p = pts[i]; while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop(); up.push(p); }
+    up.pop(); lo.pop(); return lo.concat(up);
+  }
   function allBoxes(parts) { var out = []; parts.forEach(function (p) { M.renderBoxes(p).forEach(function (b) { b.p = p; out.push(b); }); }); return out; }
 
   function toScreen2D(cam, u, v) { return [cam.ox + u * cam.scale, cam.oy - v * cam.scale]; }
@@ -53,15 +62,20 @@
     boxes.sort(function (a, b) { return (V.dfar > 0 ? b.min[V.d] - a.min[V.d] : a.max[V.d] - b.max[V.d]); });
     var hits = [];
     boxes.forEach(function (b) {
-      var a = toScreen2D(cam, b.min[V.u], b.max[V.v]), c = toScreen2D(cam, b.max[V.u], b.min[V.v]);
-      var x = a[0], y = a[1], w = Math.max(1, c[0] - a[0]), h = Math.max(1, c[1] - a[1]);
-      var sel = st.selected && st.selected.has(b.p.id);
-      var col = hexToRgb(b.color);
-      if (b.emissive) { ctx.save(); ctx.shadowColor = b.color; ctx.shadowBlur = 12; ctx.fillStyle = rgb(col, 1.05, 0.95); ctx.fillRect(x, y, w, h); ctx.restore(); }
-      else { ctx.fillStyle = rgb(col, 1, 0.92); ctx.fillRect(x, y, w, h); }
-      ctx.strokeStyle = sel ? accent : rgb(col, 0.45, 0.9); ctx.lineWidth = sel ? 2.5 : 1;
-      ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
-      hits.push({ id: b.p.id, x: x, y: y, w: w, h: h });
+      var sel = st.selected && st.selected.has(b.p.id), col = hexToRgb(b.color), pts;
+      if (b.aligned) {
+        var vmin = b.min[V.v];
+        if (st.clipGround && V.v === 2 && vmin < 0 && b.max[2] > 0) vmin = 0; // client views: buried post depth hidden
+        var a = toScreen2D(cam, b.min[V.u], b.max[V.v]), c = toScreen2D(cam, b.max[V.u], vmin);
+        var w = Math.max(1, c[0] - a[0]), h = Math.max(1, c[1] - a[1]);
+        pts = [[a[0], a[1]], [a[0] + w, a[1]], [a[0] + w, a[1] + h], [a[0], a[1] + h]];
+      } else pts = hull(b.corners.map(function (q) { return toScreen2D(cam, q[V.u], q[V.v]); }));
+      ctx.beginPath(); pts.forEach(function (q, i) { if (i) ctx.lineTo(q[0], q[1]); else ctx.moveTo(q[0], q[1]); }); ctx.closePath();
+      if (b.emissive) { ctx.save(); ctx.shadowColor = b.color; ctx.shadowBlur = 12; ctx.fillStyle = rgb(col, 1.05, 0.95); ctx.fill(); ctx.restore(); }
+      else { ctx.fillStyle = rgb(col, 1, 0.92); ctx.fill(); }
+      var many = st.selected && st.selected.size > 15;
+      ctx.strokeStyle = sel ? accent : rgb(col, 0.45, 0.9); ctx.lineWidth = sel ? (many ? 1.2 : 2.5) : 1; ctx.stroke();
+      hits.push({ id: b.p.id, pts: pts });
     });
     // dimensions
     if (st.parts.length) {
@@ -270,14 +284,21 @@
     });
     boxes.forEach(function (b) {
       var col = hexToRgb(b.color), sel = st.selected && st.selected.has(b.p.id);
-      FACES.forEach(function (fc) {
-        var c = fc.v(b.min, b.max), center = [(c[0][0] + c[2][0]) / 2, (c[0][1] + c[2][1]) / 2, (c[0][2] + c[2][2]) / 2];
-        if (dot(fc.n, sub(B.eye, center)) <= 0) return;
+      var cs = b.corners, sc = [0, 0, 0];
+      if (b.aligned && b.min[2] < 0 && b.max[2] > 0) cs = cs.map(function (q) { return [q[0], q[1], Math.max(0, q[2])]; }); // below grade: hidden by the ground
+      cs.forEach(function (q) { sc[0] += q[0] / 8; sc[1] += q[1] / 8; sc[2] += q[2] / 8; });
+      M.FACE_IDX.forEach(function (f) {
+        var n = M.faceNormal(cs, f); if (!n) return;
+        var c = f.map(function (i) { return cs[i]; });
+        var center = [(c[0][0] + c[1][0] + c[2][0] + c[3][0]) / 4, (c[0][1] + c[1][1] + c[2][1] + c[3][1]) / 4, (c[0][2] + c[1][2] + c[2][2] + c[3][2]) / 4];
+        if (dot(n, sub(center, sc)) < 0) n = [-n[0], -n[1], -n[2]];
+        if (dot(n, sub(B.eye, center)) <= 0) return;
         var pts = c.map(P); if (!pts.every(Boolean)) return;
-        var shade = b.emissive ? 1.12 : 0.58 + 0.5 * Math.max(0, dot(fc.n, LIGHT));
+        var shade = b.emissive ? 1.12 : 0.58 + 0.5 * Math.max(0, dot(n, LIGHT));
         poly(pts);
         ctx.fillStyle = rgb(col, shade, 1); ctx.fill();
-        ctx.strokeStyle = sel ? accent : rgb(col, 0.42, opts.clean ? 0.55 : 0.7); ctx.lineWidth = sel ? 2 : 0.8; ctx.stroke();
+        var many = st.selected && st.selected.size > 15;
+        ctx.strokeStyle = sel && !many ? accent : sel ? 'rgba(224,89,42,.55)' : rgb(col, 0.42, opts.clean ? 0.55 : 0.7); ctx.lineWidth = sel && !many ? 2 : 0.8; ctx.stroke();
         hits.push({ id: b.p.id, pts: pts });
       });
     });
@@ -298,7 +319,10 @@
   function hitTest(hits, x, y) {
     for (var i = hits.length - 1; i >= 0; i--) {
       var h = hits[i];
-      if (h.pts ? pointInPoly(x, y, h.pts) : (x >= h.x - 3 && x <= h.x + h.w + 3 && y >= h.y - 3 && y <= h.y + h.h + 3)) return h.id;
+      if (pointInPoly(x, y, h.pts)) return h.id;
+      var x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      h.pts.forEach(function (q) { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); });
+      if ((x1 - x0 < 8 || y1 - y0 < 8) && x >= x0 - 4 && x <= x1 + 4 && y >= y0 - 4 && y <= y1 + 4) return h.id; // thin parts: easier to tap
     }
     return null;
   }

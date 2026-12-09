@@ -19,6 +19,7 @@
   var WOOD_WIDTH = { 2: 1.5, 3: 2.5, 4: 3.5, 6: 5.5, 8: 7.25, 10: 9.25, 12: 11.25 };
 
   var WOOD = {
+    pt:        { label: 'Pressure-treated pine (ground contact)', perBF: 1.30, color: '#b8a77c', density: 36, thick: ['1x', '5/4', '2x', '4x'], lengthsFt: [8, 10, 12, 16] },
     framing:   { label: 'Framing lumber (SPF / Doug fir)', perBF: 0.95, color: '#d9b98a', density: 32, thick: ['2x', '4x'], lengthsFt: [8, 10, 12, 14, 16] },
     pine:      { label: 'Pine board (select/common)',       perBF: 3.25, color: '#e8c690', density: 28, thick: ['1x', '5/4'], lengthsFt: [6, 8, 10, 12] },
     cedar:     { label: 'Western red cedar',                perBF: 4.25, color: '#b5653d', density: 23, thick: ['1x', '5/4', '2x', '4x'], lengthsFt: [6, 8, 10, 12, 16] },
@@ -34,7 +35,9 @@
   // ---------- Sheet goods ----------
   var SHEET_THICK = {
     '1/4': { label: '1/4"', actual: 0.21 },   // hardwood ply 1/4" is ~5.2mm
+    '7/16': { label: '7/16"', actual: 0.4375 },
     '1/2': { label: '1/2"', actual: 0.469 },  // 15/32
+    '5/8': { label: '5/8"', actual: 0.594 },  // 19/32
     '3/4': { label: '3/4"', actual: 0.703 },  // 23/32
     '6mm': { label: '6mm',  actual: 0.236 },
     '12mm':{ label: '12mm', actual: 0.472 },
@@ -47,6 +50,9 @@
     walnut_ply: { label: 'Walnut plywood',        color: '#5e3b26', grain: true,  sizes: [[96, 48]], prices: { '1/4': 95, '1/2': 150, '3/4': 195 }, density: 40 },
     baltic:     { label: 'Baltic birch (5x5)',    color: '#e8d2a2', grain: true,  sizes: [[60, 60]], prices: { '6mm': 52, '12mm': 85, '18mm': 112 }, density: 42 },
     acx_ply:    { label: 'Sanded pine ply (ACX)', color: '#d8b57d', grain: true,  sizes: [[96, 48]], prices: { '1/4': 30, '1/2': 48, '3/4': 62 }, density: 34 },
+    t111:       { label: 'T1-11 siding (exterior)', color: '#c9a77a', grain: true,  sizes: [[96, 48]], prices: { '5/8': 62 }, density: 36 },
+    osb:        { label: 'OSB sheathing',         color: '#cfae74', grain: false, sizes: [[96, 48]], prices: { '7/16': 17 }, density: 38 },
+    pt_ply:     { label: 'Pressure-treated plywood', color: '#b7a57a', grain: true, sizes: [[96, 48]], prices: { '1/2': 52, '3/4': 68 }, density: 36 },
     mdf:        { label: 'MDF',                   color: '#a88d6a', grain: false, sizes: [[96, 48]], prices: { '1/4': 28, '1/2': 42, '3/4': 55 }, density: 48, actualOverride: { '1/4': 0.25, '1/2': 0.5, '3/4': 0.75 } }
   };
 
@@ -201,6 +207,15 @@
     shelfpin: { label: 'Shelf pins (24)', price: 6 },
     wirenut:  { label: 'Wire connectors (25)', price: 8 },
     dimmer:   { label: 'LED dimmer / switch', price: 28 },
+    extscrew3:{ label: 'Exterior coated screws 3" (1 lb)', price: 12 },
+    extscrew2:{ label: 'Exterior coated screws 1-5/8" (1 lb)', price: 10 },
+    sidingnail:{ label: 'Galv. siding nails 2-1/2" (1 lb)', price: 8 },
+    rafterTie:{ label: 'Rafter/hurricane tie (galv.)', price: 1.4 },
+    groundAnchor:{ label: 'Auger ground anchors (set of 4)', price: 36 },
+    concrete: { label: 'Concrete mix 50 lb bag', price: 6.5 },
+    hwcloth:  { label: 'Hardware cloth 1/4" 24"×10\' (vents)', price: 16 },
+    gateKit:  { label: 'Gate hinges + self-closing latch kit', price: 24 },
+    paver:    { label: 'Concrete pad/paver 12"×12" (skid footing)', price: 4 },
     jbox:     { label: 'Junction box + cover', price: 9 }
   };
 
@@ -226,11 +241,28 @@
     'ny-nyc':        { label: 'NY — New York City', tax: 8.875, mult: { wood: 1.20, sheet: 1.18, metal: 1.15, led: 1.05 } }
   };
 
-  var FINISH = { coveragePerQt: 125, pricePerQt: 26, coats: 2 };
+  var FINISH = { coveragePerQt: 100, pricePerQt: 26, pricePerGal: 58, coats: 2 };
+
+  // Roofing (per unit). Shingle bundle covers 33.3 sq ft; #15 felt roll covers 432 sq ft.
+  // Min slopes per IRC: asphalt shingles R905.2.2 (2:12 min, double underlayment below 4:12);
+  // lapped non-soldered metal R905.10.2 (3:12 min without lap sealant, 1/2:12 with).
+  var ROOFING = {
+    shingleBundle: { label: 'Architectural shingles (bundle, 33.3 sq ft)', price: 42 },
+    felt15:        { label: '#15 felt underlayment (432 sq ft roll)', price: 32 },
+    dripEdge:      { label: 'Galv. drip edge 10\'', price: 9 },
+    roofNails:     { label: 'Roofing nails 1-1/4" (5 lb)', price: 24 },
+    roofCement:    { label: 'Roofing cement (tube)', price: 7 },
+    metal8:        { label: 'Corrugated metal panel 26"×8\'', price: 28 },
+    metal10:       { label: 'Corrugated metal panel 26"×10\'', price: 34 },
+    metal12:       { label: 'Corrugated metal panel 26"×12\'', price: 40 },
+    metalScrews:   { label: 'Metal roofing screws w/ washers (250)', price: 30 },
+    closures:      { label: 'Foam closure strips (6-pack, 3\')', price: 12 }
+  };
 
   // Mutable price DB (user overrides merged on top of defaults)
   function defaultPrices() {
-    var p = { date: PRICE_DATE, wood: {}, sheet: {}, metal: {}, led: {}, channel: {}, driver: {}, wire: {}, finish: { pricePerQt: FINISH.pricePerQt } };
+    var p = { date: PRICE_DATE, wood: {}, sheet: {}, metal: {}, led: {}, channel: {}, driver: {}, wire: {}, finish: { pricePerQt: FINISH.pricePerQt, pricePerGal: FINISH.pricePerGal }, roofing: {} };
+    Object.keys(ROOFING).forEach(function (k) { p.roofing[k] = ROOFING[k].price; });
     Object.keys(WOOD).forEach(function (k) { p.wood[k] = WOOD[k].perBF; });
     Object.keys(SHEETS).forEach(function (k) { p.sheet[k] = JSON.parse(JSON.stringify(SHEETS[k].prices)); });
     Object.keys(METALS).forEach(function (k) { p.metal[k] = METALS[k].perLb; });
@@ -261,7 +293,7 @@
     PRICE_DATE: PRICE_DATE, WOOD: WOOD, WOOD_THICK: WOOD_THICK, WOOD_WIDTH: WOOD_WIDTH,
     SHEETS: SHEETS, SHEET_THICK: SHEET_THICK, METALS: METALS, PROFILES: PROFILES, SHAPES: SHAPES, GA: GA,
     SM_THICK: SM_THICK, SM_SIZES: SM_SIZES, SM_PREMIUM: SM_PREMIUM,
-    PIPE40: PIPE40, FITTINGS: FITTINGS, HARDWARE: HARDWARE, REGIONS: REGIONS,
+    PIPE40: PIPE40, FITTINGS: FITTINGS, ROOFING: ROOFING, HARDWARE: HARDWARE, REGIONS: REGIONS,
     LED: LED, CHANNELS: CHANNELS, DRIVERS: DRIVERS, AWG_OHMS: AWG_OHMS, WIRE_PRICE: WIRE_PRICE, FINISH: FINISH,
     profileArea: profileArea, lbPerFt: lbPerFt, profileSection: profileSection,
     woodNominalWidthFor: woodNominalWidthFor, sheetActualThick: sheetActualThick, boardFeet: boardFeet,
