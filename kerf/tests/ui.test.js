@@ -622,6 +622,51 @@
     });
   });
 
+
+  describe('Importing PDF, AI & EPS', () => {
+    const bytesOf = (str) => { const u = new Uint8Array(str.length); for (let i = 0; i < str.length; i++) u[i] = str.charCodeAt(i) & 255; return u; };
+    const makePDF = (pages) => {
+      const o = []; o[1] = '<< /Type /Catalog /Pages 2 0 R >>'; o[2] = `<< /Type /Pages /Kids [${pages.map((_, i) => `${4 + 2 * i} 0 R`).join(' ')}] /Count ${pages.length} >>`;
+      pages.forEach((c, i) => { o[3 + 2 * i] = `<< /Length ${c.length} >>\nstream\n${c}\nendstream`; o[4 + 2 * i] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 288 288] /Contents ${3 + 2 * i} 0 R >>`; });
+      let out = '%PDF-1.4\n'; const off = []; for (let n = 1; n < o.length; n++) { off[n] = out.length; out += `${n} 0 obj\n${o[n]}\nendobj\n`; }
+      const x = out.length; out += `xref\n0 ${o.length}\n0000000000 65535 f \n` + off.slice(1).map(v => String(v).padStart(10, '0') + ' 00000 n \n').join('') + `trailer\n<< /Size ${o.length} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF\n`;
+      return bytesOf(out);
+    };
+    it('the import picker and drop hint accept PDF, AI and EPS', async () => {
+      await fresh();
+      const acc = $('#file-import').getAttribute('accept'); ['.pdf', '.ai', '.eps'].forEach(x => expect(acc).toContain(x));
+      expect($('#drop-hint').textContent).toContain('EPS'); expect($('.dropdown [data-action="import"]').textContent).toContain('PDF');
+    });
+    it('a multi-page PDF asks which page, then imports that page at true size', async () => {
+      await fresh();
+      const f = new File([makePDF(['0 g 36 36 72 72 re f', '1 0 0 rg 36 36 144 72 re f'])], 'two.pdf', { type: 'application/pdf' });
+      const done = UI.importFiles([f]);
+      let btn = null; for (let i = 0; i < 100 && !btn; i++) { await sleep(30); btn = $('#modal:not([hidden]) [data-page="2"]'); }
+      expect(!!btn).toBeTruthy(); expect($('#modal-card').textContent).toContain('2 pages');
+      btn.click(); await done;
+      const it = A.designItems()[0]; expect(!!it).toBeTruthy();
+      expect(it.bounds.width).toBeCloseTo(inch(2), 0.5); expect(it.bounds.height).toBeCloseTo(inch(1), 0.5);
+      expect(A.itemName(it)).toContain('page 2'); noErrors();
+    });
+    it('cancelling the page choice imports nothing; a non-PDF .ai explains how to re-save it', async () => {
+      await fresh();
+      const done = UI.importFiles([new File([makePDF(['0 g 0 0 9 9 re f', '0 g 0 0 9 9 re f'])], 'x.pdf')]);
+      let btn = null; for (let i = 0; i < 100 && !btn; i++) { await sleep(30); btn = $('#modal:not([hidden]) [data-page="0"]'); }
+      btn.click(); await done; expect(A.designItems().length).toBe(0);
+      await UI.importFiles([new File([bytesOf('not really an illustrator file')], 'old.ai')]);
+      expect($('#toasts').textContent).toContain('PDF Compatible'); expect(A.designItems().length).toBe(0);
+    });
+    it('an EPS dropped on the mat comes in centred, selected and passes through Cut check', async () => {
+      await fresh();
+      const eps = '%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 144 144\n0 0 moveto 144 0 lineto 144 144 lineto 0 144 lineto closepath 36 36 moveto 36 108 lineto 108 108 lineto 108 36 lineto closepath fill\n';
+      await UI.importFiles([new File([bytesOf(eps)], 'frame.eps')]);
+      const it = A.designItems()[0]; expect(A.selection[0]).toBe(it);
+      expect(it.bounds.center.getDistance(A.matArea().center)).toBeLessThan(1);
+      expect(it.bounds.width).toBeCloseTo(inch(2), 0.5);
+      A.runCutCheck(); await sleep(50); noErrors();
+    });
+  });
+
   describe('Robustness', () => {
     it('every menu and panel button runs without errors', async () => {
       await fresh(); rect(1, 1, 2, 2, '#ff0000'); rect(2, 2, 2, 2, '#0000ff'); A.addText({ text: 'All', family: 'Bungee' }, pt(5, 1));

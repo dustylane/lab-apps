@@ -16,7 +16,7 @@
   const load = (src) => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Could not load ' + src)); document.body.appendChild(s); });
   (async () => {
     const t0 = Date.now(); while (!window.__KERF_READY__ && Date.now() - t0 < 15000) await new Promise(r => setTimeout(r, 30));
-    try { for (const f of ['tests/runner.js', 'tests/core.test.js', 'tests/ui.test.js']) await load(f); await window.__runTests(); }
+    try { for (const f of ['tests/runner.js', 'tests/fixtures.js', 'tests/core.test.js', 'tests/ui.test.js']) await load(f); await window.__runTests(); }
     catch (e) { document.getElementById('summary').textContent = 'Failed to start: ' + e.message; window.__TEST_RESULTS__ = { passed: 0, failed: 1, failures: [{ suite: 'boot', test: 'load', error: e.message }], durationMs: 0 }; }
   })();
 })();

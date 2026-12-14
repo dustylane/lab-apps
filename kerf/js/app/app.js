@@ -377,7 +377,7 @@ window.CI = window.CI || {};
     }
 
     // ---------- images ----------
-    async importImageURL(url, name = 'Image') {
+    async importImageURL(url, name = 'Image', opts = {}) {
       let img = await U.loadImage(url);
       const maxPx = 4.2e6; let w = img.naturalWidth, h = img.naturalHeight;
       if (w * h > maxPx) { const id = U.imageToImageData(img, maxPx); url = U.imageDataToDataURL(id); img = await U.loadImage(url); w = id.width; h = id.height; this.toast('Large image scaled to ' + w + '×' + h + ' px for editing.', 'info'); }
@@ -386,7 +386,8 @@ window.CI = window.CI || {};
       await rasterReady(r);
       r.data = { name, assetKey: key, uid: U.uid('img') };
       // place: fit 6" box on the mat
-      const box = 6 * UPI; const s = Math.min(box / w, box / h, 1.5);
+      const box = 6 * UPI; let s = Math.min(box / w, box / h, 1.5);
+      if (opts.widthIn) { const area0 = this.matArea(); s = Math.min(opts.widthIn * UPI / w, area0.width * 0.9 / w, area0.height * 0.9 / h); }
       r.scale(s); const area = this.matArea(); r.position = new paper.Point(area.center.x, area.center.y);
       this.add(r); this.commit('Import image');
       return r;
@@ -1084,8 +1085,11 @@ window.CI = window.CI || {};
     }
 
     // ---------- import / export / project ----------
-    async importFile(file) {
+    async importFile(file, opts = {}) {
       const name = file.name || 'file'; const lower = name.toLowerCase();
+      if (/\.(pdf|ai|eps|epsf|epsi|ps)$/.test(lower) || file.type === 'application/pdf' || file.type === 'application/postscript' || file.type === 'application/illustrator') {
+        const buf = await U.readFileAs(file, 'buffer'); return this.importVectorBuffer(buf, name, opts);
+      }
       if (lower.endsWith('.svg') || file.type === 'image/svg+xml') {
         const text = await U.readFileAs(file, 'text'); return this.importSVGText(text, name);
       }
@@ -1097,10 +1101,38 @@ window.CI = window.CI || {};
     importSVGText(text, name = 'SVG') {
       const item = CI.exporter.importSVG(text);
       item.data = { name: name.replace(/\.svg$/i, '') };
+      return this._placeImported(item, 'SVG');
+    }
+    _placeImported(item, what) {
       // flatten single-child wrapper groups
-      let it = item; while (it.className === 'Group' && it.children.length === 1 && it.firstChild.className === 'Group') { const c = it.firstChild; c.transform(it.matrix); it = c; }
-      const area = this.matArea(); if (it.bounds.width > area.width || it.bounds.height > area.height) { const s = Math.min(area.width / it.bounds.width, area.height / it.bounds.height) * 0.9; it.scale(s); this.toast('SVG was larger than the mat, scaled to fit.', 'info'); }
-      it.position = area.center; this.add(it); this.commit('Import SVG'); return it;
+      let it = item; while (it.className === 'Group' && it.children.length === 1 && it.firstChild.className === 'Group') { const c = it.firstChild; c.transform(it.matrix); c.data = it.data; it = c; }
+      const area = this.matArea(); if (it.bounds.width > area.width || it.bounds.height > area.height) { const s = Math.min(area.width / it.bounds.width, area.height / it.bounds.height) * 0.9; it.scale(s); this.toast(what + ' was larger than the mat, scaled to fit.', 'info'); }
+      it.position = area.center; this.add(it); this.commit('Import ' + what); return it;
+    }
+    /** PDF, Illustrator (.ai) and EPS files: real cut lines at true size. Picture-only PDFs come in as an image to trace. */
+    async importVectorBuffer(buf, name = 'file', opts = {}) {
+      const lower = name.toLowerCase(); const kind = CI.vecimport.sniff(buf);
+      if (!kind) throw new Error(lower.endsWith('.ai') ? 'This .ai file was saved without PDF compatibility. In Illustrator, save it again with "Create PDF Compatible File" ticked, or save as PDF or SVG.' : 'This is not a PDF or EPS file.');
+      const r = kind === 'pdf' ? await CI.vecimport.importPDF(buf, { page: opts.page }) : CI.vecimport.importEPS(buf);
+      const what = kind === 'pdf' ? (lower.endsWith('.ai') ? 'Illustrator file' : 'PDF') : 'EPS';
+      const label = name.replace(/\.[^.]+$/, '') + (r.pages > 1 ? ' (page ' + r.page + ')' : '');
+      if (!r.shapes) {
+        if (kind === 'pdf' && (r.images || r.texts)) {
+          const { url } = await CI.vecimport.renderPDF(buf, { page: r.page, dpi: 300 });
+          const img = await this.importImageURL(url, label, { widthIn: r.sizeIn[0] });
+          this.toast('This ' + what + ' has no cut lines, only a picture, so it came in as an image. Remove the background, then Trace it.', 'warn');
+          return img;
+        }
+        r.group.remove();
+        throw new Error(r.texts ? 'This file only has live text. In your design app, turn the text into outlines (Create Outlines / Object to Path), then save again.' : r.images ? 'This file only holds a picture. Export it as PNG, import that, then Trace it.' : 'No shapes were found in this file.');
+      }
+      r.group.data = { name: label };
+      const it = this._placeImported(r.group, what);
+      const b = it.bounds; const notes = [];
+      if (kind === 'eps' && r.texts) notes.push('live text was skipped (outline the text before saving)');
+      if (r.images) notes.push((r.images === 1 ? 'a picture was' : 'pictures were') + ' skipped');
+      this.toast(`${what} imported: ${r.shapes} shape${r.shapes === 1 ? '' : 's'}, ${U.round(b.width / UPI, 2)}" × ${U.round(b.height / UPI, 2)}"` + (notes.length ? ' — ' + notes.join('; ') + '.' : '.'), notes.length ? 'warn' : 'ok');
+      return it;
     }
     packOpts() { return this.doc.pack ? { width: this.matArea().width, gap: (this.doc.packGap != null ? this.doc.packGap : 0.25) * UPI, rotate: this.doc.packRotate !== false } : null; }
     exportSVG(opts = {}) { return CI.exporter.toSVG(this.designItems(), Object.assign({ weld: this.doc.weld, mirror: this.doc.mirror, title: this.doc.name, pack: this.packOpts() }, opts)); }

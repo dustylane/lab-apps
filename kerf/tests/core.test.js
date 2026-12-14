@@ -9,6 +9,7 @@
   const rectPath = (x, y, w, h, color = '#000000') => new paper.Path.Rectangle({ point: [x, y], size: [w, h], fillColor: color, insert: false });
   const inch = (v) => v * UPI;
   const mat = (k) => CI.getMaterial(k);
+  const A_fresh = async () => { if (app.newDocument) app.newDocument(); else app.designItems().forEach(i => i.remove()); };
 
   describe('Mask morphology', () => {
     it('distance transform is exact (Euclidean)', () => {
@@ -558,6 +559,104 @@
 
 (function () {
   const UPI = CI.util.UPI; const inch = (v) => v * UPI;
+
+  describe('PDF, AI & EPS import', () => {
+    const VI = () => CI.vecimport;
+    const bytesOf = (str) => { const u = new Uint8Array(str.length); for (let i = 0; i < str.length; i++) u[i] = str.charCodeAt(i) & 255; return u.buffer; };
+    const fromB64 = (b64) => bytesOf(atob(b64));
+    // a real, minimal PDF built by hand (correct xref offsets); /F1 is Helvetica, NOT embedded
+    const makePDF = (pages, w = 432, h = 288, extra = {}) => {
+      const o = []; o[1] = '<< /Type /Catalog /Pages 2 0 R >>';
+      o[2] = `<< /Type /Pages /Kids [${pages.map((_, i) => `${5 + 2 * i} 0 R`).join(' ')}] /Count ${pages.length} >>`;
+      o[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
+      pages.forEach((c, i) => { o[4 + 2 * i] = `<< /Length ${c.length} >>\nstream\n${c}\nendstream`; o[5 + 2 * i] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Resources << /Font << /F1 3 0 R >> ${extra.res || ''} >> /Contents ${4 + 2 * i} 0 R >>`; });
+      let out = '%PDF-1.4\n%\xe2\xe3\xcf\xd3\n'; const off = [];
+      for (let n = 1; n < o.length; n++) { off[n] = out.length; out += `${n} 0 obj\n${o[n]}\nendobj\n`; }
+      const x = out.length;
+      out += `xref\n0 ${o.length}\n0000000000 65535 f \n` + off.slice(1).map(v => String(v).padStart(10, '0') + ' 00000 n \n').join('') + `trailer\n<< /Size ${o.length} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF\n`;
+      return bytesOf(out);
+    };
+    const PAGE1 = '0 0 0 rg 36 108 144 144 re 72 144 72 72 re f*\n0 0 1 0 k 216 108 m 288 252 l 360 108 l h f\n0 0 1 RG 3.6 w 36 60 m 400 60 l S\n0 g BT /F1 48 Tf 40 12 Td (BOAR) Tj ET';
+    const leaves = (g) => { const out = []; const w = (x) => { if (x.children && x.className !== 'CompoundPath') x.children.forEach(w); else out.push(x); }; w(g); return out; };
+    const hex = (c) => c ? c.toCSS(true) : null;
+
+    it('recognises PDF, EPS and DOS-EPS files by their contents', () => {
+      expect(VI().sniff(makePDF([PAGE1]))).toBe('pdf');
+      expect(VI().sniff(bytesOf('%!PS-Adobe-3.0 EPSF-3.0\n'))).toBe('eps');
+      const dos = new Uint8Array(32); dos.set([0xC5, 0xD0, 0xD3, 0xC6]); expect(VI().sniff(dos.buffer)).toBe('eps');
+      expect(VI().sniff(bytesOf('hello'))).toBe(null);
+    });
+    it('PDF: shapes, holes, CMYK, strokes and non-embedded Helvetica text all become cut paths at true size', async () => {
+      const r = await VI().importPDF(makePDF([PAGE1]));
+      const L = leaves(r.group); const fills = L.filter(l => l.fillColor);
+      const sq = fills.find(l => Math.abs(l.bounds.width - inch(2)) < 0.5 && Math.abs(l.bounds.height - inch(2)) < 0.5);
+      expect(!!sq).toBeTruthy(); expect(hex(sq.fillColor)).toBe('#000000');
+      expect(sq.contains(sq.bounds.center)).toBeFalsy(); // the even-odd hole is open
+      expect(sq.contains(sq.bounds.topLeft.add([inch(0.2), inch(0.2)]))).toBeTruthy();
+      expect(sq.bounds.x).toBeCloseTo(inch(0.5), 0.5); expect(sq.bounds.y).toBeCloseTo(inch(0.5), 0.5); // PDF y-up → top-left origin
+      expect(fills.some(l => { const c = l.fillColor; return c.red > 0.95 && c.green > 0.8 && c.blue < 0.4; })).toBeTruthy(); // CMYK yellow (pdf.js converts it like print)
+      const st = L.find(l => l.strokeColor && !l.fillColor); expect(hex(st.strokeColor)).toBe('#0000ff'); expect(st.strokeWidth).toBeCloseTo(inch(0.05), 0.05);
+      const glyphs = fills.filter(l => hex(l.fillColor) === '#000000' && l !== sq && l.bounds.y > inch(3));
+      expect(glyphs.length).toBe(4); // B O A R from the bundled standard fonts
+      expect(r.texts).toBe(0); expect(r.pages).toBe(1); expect(r.sizeIn[0]).toBeCloseTo(6, 1e-6);
+    });
+    it('multi-page PDFs report their pages and import the one asked for', async () => {
+      const buf = makePDF(['0 g 36 36 144 72 re f', '1 0 0 rg 36 36 72 144 re f']);
+      expect((await VI().pdfInfo(buf)).pages).toBe(2);
+      const r = await VI().importPDF(buf, { page: 2 });
+      expect(r.page).toBe(2); const l = leaves(r.group)[0];
+      expect(l.bounds.width).toBeCloseTo(inch(1), 0.5); expect(l.bounds.height).toBeCloseTo(inch(2), 0.5); expect(hex(l.fillColor)).toBe('#ff0000');
+    });
+    it('a picture-only PDF comes in as an image (at its real width) so it can be traced', async () => {
+      app.newDocument();
+      const img = 'q 144 0 0 144 36 36 cm BI /W 2 /H 2 /CS /G /BPC 8 ID \x00\xff\xff\x00 EI Q';
+      const it = await app.importVectorBuffer(makePDF([img]), 'photo.pdf');
+      expect(it.className).toBe('Raster'); expect(it.bounds.width).toBeCloseTo(inch(6), 1);
+    });
+    it('generic EPS: procedures, dictionaries, arcs, transforms, even-odd, CMYK; image data and fonts are skipped safely', () => {
+      const eps = `%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 288 216\n%%EndComments\n/sq { /s exch def newpath 0 0 moveto s 0 rlineto 0 s rlineto s neg 0 rlineto closepath } bind def\n` +
+        `10 dict begin /k 0.5 def\ngsave 36 36 translate 2 2 scale 72 sq 18 18 moveto 36 0 rlineto 0 36 rlineto -36 0 rlineto closepath 0 0 0 1 setcmykcolor eofill grestore\n` +
+        `gsave 1 0 0 setrgbcolor newpath 216 72 36 0 360 arc fill grestore\n` +
+        `gsave 4 4 8 [4 0 0 4 0 0] {currentfile 2 string readhexstring pop} image\n00ff00ff00ff00ff\n00ff00ff00ff00ff\ngrestore\n` +
+        `/Helvetica findfont 12 scalefont setfont 10 10 moveto (Hi) show\n0 1 0 setrgbcolor 4 setlinewidth newpath 0 200 moveto 288 200 lineto stroke end showpage\n`;
+      const r = VI().importEPS(bytesOf(eps));
+      const L = leaves(r.group); const sq = L.find(l => hex(l.fillColor) === '#000000');
+      expect(sq.bounds.width).toBeCloseTo(inch(2), 0.5); expect(sq.contains(sq.bounds.center)).toBeFalsy();
+      const circ = L.find(l => hex(l.fillColor) === '#ff0000'); expect(circ.bounds.width).toBeCloseTo(inch(1), 0.5); expect(Math.abs(circ.area)).toBeCloseTo(Math.PI * inch(0.5) ** 2, 30);
+      const line = L.find(l => l.strokeColor); expect(hex(line.strokeColor)).toBe('#00ff00'); expect(line.strokeWidth).toBeCloseTo(inch(4 / 72), 0.05);
+      expect(line.bounds.y).toBeCloseTo(inch(16 / 72), 0.5); // y flipped against the bounding box
+      expect(L.length).toBe(3); expect(r.images).toBe(1); expect(r.texts).toBe(2); expect(r.sizeIn[0]).toBeCloseTo(4, 1e-6);
+    });
+    it('Illustrator EPS: body read with Illustrator operators, prolog and private data skipped, compound holes kept', () => {
+      const r = VI().importEPS(fromB64(window.__KERF_FIXTURES__.aiEPS));
+      expect(r.kind).toBe('ai-eps'); const L = leaves(r.group);
+      const sq = L.find(l => hex(l.fillColor) === '#000000'); expect(sq.className).toBe('CompoundPath'); expect(sq.contains(sq.bounds.center)).toBeFalsy();
+      expect(L.some(l => hex(l.fillColor) === '#ffff00')).toBeTruthy();
+      expect(hex(L.find(l => l.strokeColor).strokeColor)).toBe('#0000ff');
+      expect(r.texts).toBe(4); expect(L.length).toBe(3);
+    });
+    it('EPS with an embedded TrueType (Type 42) font: text becomes real letter outlines (cairo/Inkscape and poppler files)', () => {
+      ['cairoEPS', 'pdftopsEPS'].forEach(k => {
+        const r = VI().importEPS(fromB64(window.__KERF_FIXTURES__[k]));
+        const L = leaves(r.group); const black = L.filter(l => hex(l.fillColor) === '#000000');
+        expect(black.length).toBe(5); expect(r.texts).toBe(0);
+        expect(r.group.bounds.width).toBeCloseTo(inch(5.056), 2);
+        const letters = black.filter(l => l.bounds.height < inch(0.6)); expect(letters.length).toBe(4);
+        letters.forEach(l => expect(l.bounds.height).toBeGreaterThan(inch(0.4)));
+      });
+    });
+    it('DOS EPS (binary preview header) is unwrapped', () => {
+      const ps = '%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 72 72\n0 0 moveto 72 0 lineto 72 72 lineto closepath fill\n';
+      const u = new Uint8Array(30 + ps.length); u.set([0xC5, 0xD0, 0xD3, 0xC6]); const dv = new DataView(u.buffer); dv.setUint32(4, 30, true); dv.setUint32(8, ps.length, true);
+      for (let i = 0; i < ps.length; i++) u[30 + i] = ps.charCodeAt(i);
+      const r = VI().importEPS(u.buffer); expect(r.shapes).toBe(1); expect(r.group.bounds.width).toBeCloseTo(inch(1), 0.5);
+    });
+    it('a runaway PostScript program stops with a clear message instead of hanging', () => {
+      let msg = ''; try { VI().importEPS(bytesOf('%!PS\n{ 1 } loop\n')); } catch (e) { msg = e.message; }
+      expect(msg).toContain('too complex');
+    });
+  });
+
   describe('Slice helpers', () => {
     it('splitIslands separates pieces and keeps each hole with its own piece', () => {
       const hole = new paper.Path.Rectangle({ point: [inch(0.5), inch(0.5)], size: [inch(0.5), inch(0.5)], insert: false }); hole.reverse();

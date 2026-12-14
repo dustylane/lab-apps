@@ -44,6 +44,13 @@ Distress only removes ink, and it follows your material's rules: every speck is 
 - **Make copies** (Align & arrange): lay out any number of copies on the mat, or **Fill the mat** with as many as fit.
 - **Start wizard** (File → New, or View → Start wizard): pick what you're making (T-shirt, decal, layered, stencil, card, foam) and Kerf sets the material, mirror, mat and garment for you.
 
+**PDF, Illustrator (.ai) and EPS files**
+Drop them on the mat or use *File → Import*. They come in as real cut lines at their true size, in their own colors, ready for Cut check. No conversion step, no extra software.
+- **PDF and .ai**: Kerf reads them with pdf.js (by Mozilla). Text is converted to letter outlines, including PDFs that use basic fonts like Helvetica without embedding them. For a multi-page PDF, Kerf asks which page you want. A PDF that holds only a picture comes in as an image you can trace.
+- **.ai files** need "Create PDF Compatible File" ticked when saved (Illustrator's default). Very old .ai files (Illustrator 8 and earlier) are PostScript and are read like EPS.
+- **EPS**: Kerf has its own small PostScript reader. Illustrator, Inkscape, CorelDRAW, Affinity and most free cut-file EPS work. Text drawn with an embedded TrueType font becomes outlines. With other fonts, Kerf tells you to outline the text (*Create Outlines* / *Object to Path*) before saving. Pictures inside an EPS are skipped.
+- A white page-sized background box is removed automatically. Shapes keep their own colors, so each color becomes a mat as usual.
+
 **Before cutting**
 - Pick your **Material** at the top. It sets the rules: thinnest line, smallest piece, smallest weedable hole, and how close two cut lines can be.
 - The status pill turns green (**Ready to cut**) when everything passes. Otherwise open **Cut check**: **Show** zooms to the problem and **Fix** repairs it (Smooth, Weld, Thicken, Remove tiny pieces, Fill holes, Mirror, Fit to mat).
@@ -57,14 +64,15 @@ Selection (V), Direct selection / point editing (A), Pen (P), Rectangle (M), Ell
 Pathfinder: Weld, Minus front, Intersect, Exclude, Divide, Compound/Release, Offset/contour (sticker borders), Outline stroke, Smooth paths.
 Smart guides, align and distribute, groups, layers (hide/lock/reorder), undo/redo, copy/paste, Alt-drag to duplicate. Help → Keyboard shortcuts lists everything.
 
-Files: open and save **.kerf** projects (images included). Import PNG/JPG/WebP/SVG (sizes in mm/in/px are honored), and .ttf/.otf/.woff fonts. Export SVG (all colors, or one file per color) or PNG at 300 dpi.
+Files: open and save **.kerf** projects (images included). Import PNG/JPG/WebP/SVG (sizes in mm/in/px are honored), PDF, AI and EPS, and .ttf/.otf/.woff fonts. Export SVG (all colors, or one file per color) or PNG at 300 dpi.
 
 ## Self-test
-Double-click **Self-Test.html** (or `tests/tests.html`). The app opens with a results panel and runs about 157 checks in roughly 90 seconds:
+Double-click **Self-Test.html** (or `tests/tests.html`). The app opens with a results panel and runs about 170 checks in roughly 90 seconds:
 - the cut-check rules,
 - tracing accuracy,
 - background removal,
 - booleans, fonts and export/import,
+- PDF, Illustrator and EPS import (hand-built PDFs, Illustrator-style, Inkscape/cairo and poppler EPS files with embedded fonts),
 - real mouse/keyboard use of every tool and every button,
 - touch: pinch zoom, two-finger pan, double-tap, finger-sized handles and the phone layout,
 - a 400-step random "fuzz" session followed by a full undo.
@@ -78,7 +86,8 @@ Developers with Node can also run `node tests/run-headless.js` (needs `npm i pla
 | Paper.js (vector engine, booleans) | MIT |
 | opentype.js (fonts → paths) | MIT |
 | paperjs-offset (stroke outlines) | MIT |
+| pdf.js (PDF and .ai reading) with its standard fonts (Foxit, Liberation) | Apache 2.0 / BSD / SIL OFL |
 | Bundled fonts: Bungee, Alfa Slab One, DM Serif Display, Fredoka, Big Shoulders Stencil, Damion, Kaushan Script, Yellowtail, Leckerli One, Atkinson Hyperlegible | SIL OFL 1.1 |
-| Tracer, background removal, edge cleanup, cut checker, editor | Kerf (this project) |
+| Tracer, background removal, edge cleanup, cut checker, EPS/PostScript reader, editor | Kerf (this project) |
 
 Folder map: `index.html` (app) · `js/core` (engines, no UI) · `js/app` (editor UI) · `css` · `vendor` (libraries and licenses) · `fonts` · `tests`.

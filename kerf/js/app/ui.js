@@ -3,7 +3,7 @@ window.CI = window.CI || {};
 (function (CI) {
   'use strict';
   const U = CI.util; const UPI = U.UPI;
-  CI.VERSION = '2026.11.05-2';
+  CI.VERSION = '2026.12.13-1';
   CI.COMPACT_QUERY = '(max-width: 760px), (pointer: coarse) and (max-width: 1100px), (pointer: coarse) and (max-height: 520px)';
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -48,7 +48,7 @@ window.CI = window.CI || {};
   ];
   const SWATCHES = ['#000000', '#ffffff', '#c8102e', '#ff6a13', '#ffcd00', '#2fa84f', '#00859b', '#1f4ba5', '#6d3fa0', '#f28cb1', '#b5975b', '#8e9196', '#6b3e26'];
   const MENUS = [
-    ['File', [['new', 'New design…'], ['open', 'Open project…', 'Ctrl+O'], ['save', 'Save project', 'Ctrl+S'], '-', ['import', 'Import image / SVG / font…', 'Ctrl+I'], '-', ['exportSVG', 'Export SVG for Design Space', 'Ctrl+E'], ['exportColors', 'Export each color as SVG'], ['exportPNG', 'Export PNG (300 dpi)'], '-', ['restore', 'Restore autosave']]],
+    ['File', [['new', 'New design…'], ['open', 'Open project…', 'Ctrl+O'], ['save', 'Save project', 'Ctrl+S'], '-', ['import', 'Import image / SVG / PDF / EPS / font…', 'Ctrl+I'], '-', ['exportSVG', 'Export SVG for Design Space', 'Ctrl+E'], ['exportColors', 'Export each color as SVG'], ['exportPNG', 'Export PNG (300 dpi)'], '-', ['restore', 'Restore autosave']]],
     ['Edit', [['undo', 'Undo', 'Ctrl+Z'], ['redo', 'Redo', 'Ctrl+Shift+Z'], '-', ['cut', 'Cut', 'Ctrl+X'], ['copy', 'Copy', 'Ctrl+C'], ['paste', 'Paste', 'Ctrl+V'], ['duplicate', 'Duplicate', 'Ctrl+D'], ['delete', 'Delete', 'Del'], '-', ['selectAll', 'Select all', 'Ctrl+A'], ['deselect', 'Deselect', 'Esc'], '-', ['myVinyl', 'My vinyl colors…'], ['snapVinyl', 'Snap colors to my vinyl']]],
     ['Object', [['group', 'Group', 'Ctrl+G'], ['ungroup', 'Ungroup', 'Ctrl+Shift+G'], '-', ['front', 'Bring to front', 'Ctrl+Shift+]'], ['forward', 'Bring forward', 'Ctrl+]'], ['backward', 'Send backward', 'Ctrl+['], ['back', 'Send to back', 'Ctrl+Shift+['], '-', ['flipH', 'Flip horizontal'], ['flipV', 'Flip vertical'], ['rot90', 'Rotate 90° clockwise'], '-', ['compound', 'Make compound path', 'Ctrl+8'], ['release', 'Release compound path'], ['outlines', 'Convert text to outlines', 'Ctrl+Shift+O'], ['separate', 'Separate traced colors'], '-', ['fitMat', 'Fit to mat'], ['copiesFill', 'Fill the mat with copies']]],
     ['Pathfinder', [['weld', 'Weld (unite)'], ['minus', 'Minus front'], ['intersect', 'Intersect'], ['exclude', 'Exclude'], ['divide', 'Divide'], '-', ['offsetDlg', 'Offset / contour…'], ['outlineStroke', 'Outline stroke'], ['smooth', 'Smooth paths'], '-', ['sliceTop', 'Slice (top object cuts)'], ['bridges', 'Stencil bridges'], '-', ['expandThin', 'Expand thin lines'], ['bolder', 'Make bolder'], '-', ['weedBox', 'Add / update weed box'], ['weedRemove', 'Remove weed boxes'], '-', ['regAdd', 'Add registration marks'], ['regRemove', 'Remove registration marks']]],
@@ -323,7 +323,7 @@ window.CI = window.CI || {};
       const live = a.liveTrace();
       if (live && this._liveId !== live.id) { this._liveId = live.id; if (live.data.trace.ui) Object.assign(this.img, live.data.trace.ui); this.img.view = 'result'; }
       if (live) h += sec('trace', 'Image Trace (live)', this.htmlTraceControls(a.rasterStats(a.traceSource(live)), true));
-      const tparts = sel.length === 1 && !t && sel[0].className !== 'Raster' && (live || (sel[0].className === 'Group' && sel[0].children.every(c => CI.geom.isPathLike(c)) && sel[0].children.length > 1)) ? a.traceParts(sel[0]) : [];
+      const tparts = sel.length === 1 && !t && sel[0].className !== 'Raster' && (live || (sel[0].className === 'Group' && sel[0].children.length > 1 && sel[0].children.length <= 40 && sel[0].children.every(c => CI.geom.isPathLike(c)))) ? a.traceParts(sel[0]) : [];
       if (tparts.length) h += sec('tcolors', `Colors (${tparts.length})`, this.htmlTraceColors(sel[0]));
       const ld = a.liveDistress();
       if (ld && this._distId !== ld.id) { this._distId = ld.id; Object.assign(this.dist, ld.data.distress.ui || ld.data.distress.opts || {}); }
@@ -906,10 +906,28 @@ window.CI = window.CI || {};
       ['dragleave', 'drop'].forEach(ev => st.addEventListener(ev, e => { e.preventDefault(); if (ev === 'dragleave' && st.contains(e.relatedTarget)) return; st.classList.remove('dragover'); }));
       st.addEventListener('drop', e => { const files = [...(e.dataTransfer && e.dataTransfer.files || [])]; if (files.length) this.importFiles(files); });
     }
+    /** Multi-page PDFs: ask which page. Resolves to a page number, or null if cancelled. */
+    pickPdfPage(name, n) {
+      return new Promise(res => {
+        const btns = Array.from({ length: Math.min(n, 60) }, (_, i) => `<button class="btn" data-page="${i + 1}">Page ${i + 1}</button>`).join('');
+        this.modal(`<h2>Which page?</h2><p class="help"><b>${U.esc ? U.esc(name) : name.replace(/[<>&]/g, '')}</b> has ${n} pages. Pick the one to bring in.</p>
+          <div class="acts" style="justify-content:flex-start;flex-wrap:wrap;gap:6px">${btns}</div>
+          <div class="acts"><button class="btn" data-page="0">Cancel</button></div>`);
+        const card = document.getElementById('modal-card');
+        card.querySelectorAll('[data-page]').forEach(b => b.addEventListener('click', () => { document.getElementById('modal').hidden = true; const p = +b.dataset.page; res(p || null); }));
+      });
+    }
     async importFiles(files) {
       for (const f of files) {
-        try { const r = await this.app.importFile(f); if (r && r.className === 'Raster') { this.showTab('design'); this.open.image = true; this.renderDesign(true); this.toast('Image added. Next: remove the background, clean the edges, then Trace.', 'ok'); } }
-        catch (e) { console.error(e); this.toast(`${f.name}: ${e.message}`, 'error'); }
+        try {
+          let opts = {};
+          if (/\.(pdf|ai)$/i.test(f.name || '') || f.type === 'application/pdf') {
+            this.toast('Reading ' + f.name + '…', 'info');
+            const buf = await CI.util.readFileAs(f, 'buffer');
+            if (CI.vecimport.sniff(buf) === 'pdf') { const { pages } = await CI.vecimport.pdfInfo(buf); if (pages > 1) { const p = await this.pickPdfPage(f.name, pages); if (!p) continue; opts.page = p; } }
+          }
+          const r = await this.app.importFile(f, opts); if (r && r.className === 'Raster') { this.showTab('design'); this.open.image = true; this.renderDesign(true); this.toast('Image added. Next: remove the background, clean the edges, then Trace.', 'ok'); } }
+        catch (e) { console.warn(e); this.toast(`${f.name}: ${e.message}`, 'error'); }
       }
     }
 
