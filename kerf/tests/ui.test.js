@@ -667,6 +667,75 @@
     });
   });
 
+
+  describe('Stroke, point snapping and Join', () => {
+    const css = (c) => c ? c.toCSS(true) : null;
+    const strokeField = async (v) => { UI.renderDesign(true); const f = $('[data-prop="strokeW"]'); f.value = String(v); f.dispatchEvent(new W.Event('change', { bubbles: true })); await sleep(5); };
+    const drawV = async (x, y) => { T.setTool('pen'); await click(pt(x, y)); await click(pt(x + 1, y + 2)); await click(pt(x + 2, y)); T.finishPen(); T.setTool('select'); return A.designItems()[A.designItems().length - 1]; };
+    it('changing only the stroke thickness keeps the stroke (thinner or thicker), 0 removes it', async () => {
+      await fresh(); const r = rect(2, 2, 2, 2); A.select([r]);
+      A.setStroke('#ff0000', null); expect(css(r.strokeColor)).toBe('#ff0000'); expect(r.strokeWidth).toBeCloseTo(CIF.text.PT, 0.01);
+      await strokeField(5); expect(css(r.strokeColor)).toBe('#ff0000'); expect(r.strokeWidth).toBeCloseTo(5 * CIF.text.PT, 0.01);
+      await strokeField(0.5); expect(css(r.strokeColor)).toBe('#ff0000'); expect(r.strokeWidth).toBeCloseTo(0.5 * CIF.text.PT, 0.01);
+      await strokeField(0); expect(r.strokeColor).toBe(null);
+      await strokeField(3); expect(css(r.strokeColor)).toBe('#ff0000'); expect(r.strokeWidth).toBeCloseTo(3 * CIF.text.PT, 0.01); // back, in the last stroke color
+      UI.run('undo'); await sleep(5); expect(A.designItems()[0].strokeColor).toBe(null); noErrors();
+    });
+    it('No fill leaves a visible outline; then stroke color and width both work, and the outline can be clicked to select it', async () => {
+      await fresh(); const r = rect(3, 3, 2, 2, '#1a7cff'); A.select([r]);
+      $('.panel [data-action="noFill"]').click(); await sleep(5);
+      expect(r.fillColor).toBe(null); expect(css(r.strokeColor)).toBe('#1a7cff'); expect(r.strokeWidth).toBeGreaterThan(0);
+      UI.renderDesign(true); const c = $('[data-prop="stroke"]'); c.value = '#00aa00'; c.dispatchEvent(new W.Event('change', { bubbles: true })); await sleep(5);
+      expect(css(r.strokeColor)).toBe('#00aa00');
+      await strokeField(8); expect(css(r.strokeColor)).toBe('#00aa00'); expect(r.strokeWidth).toBeCloseTo(8 * CIF.text.PT, 0.01);
+      A.clearSelection(); await click(pt(3, 4)); expect(A.selection[0]).toBe(r); // on the outline
+      noErrors();
+    });
+    it('moving a copy snaps its corner exactly onto the other shape\'s corner (the V-to-V case)', async () => {
+      await fresh(); if (A.view.zoom < 0.35) { A.view.zoom = 0.35; A.view.center = pt(4, 3); } /* zoomed in, as you would for precise work */
+      const v1 = await drawV(2, 2);
+      A.select([v1]); UI.run('duplicate'); const v2 = A.selection[0]; A.rotateSelection(8);
+      const left = (p) => (p.firstSegment.point.x < p.lastSegment.point.x ? p.firstSegment : p.lastSegment).point.clone();
+      const grab = v2.getPointAt(v2.length * 0.25).clone(); const off = 4 / A.view.zoom; // on the line, away from the box handles
+      const delta = pt(4, 2).add([off, -off]).subtract(left(v2));
+      await drag(grab, grab.add(delta));
+      expect(left(v2).getDistance(pt(4, 2))).toBeLessThan(1e-6);
+      // with point snapping off it lands where you let go
+      key('U', { ctrlKey: true, shiftKey: true }); expect(T.opts.snapPoints).toBe(false);
+      const g2 = v2.getPointAt(v2.length * 0.25).clone(); await drag(g2, g2.add([off * 2, off]));
+      expect(left(v2).getDistance(pt(4, 2))).toBeGreaterThan(1);
+      key('U', { ctrlKey: true, shiftKey: true }); expect(T.opts.snapPoints).toBe(true); noErrors();
+    });
+    it('Ctrl+J joins lines whose ends meet into one path (the shared point is merged)', async () => {
+      await fresh(); const v1 = await drawV(2, 2); const v2 = await drawV(4, 2); // v2 starts exactly where v1 ends
+      A.select([v1, v2]); key('j', { ctrlKey: true }); await sleep(5);
+      expect(A.designItems().length).toBe(1); const w = A.designItems()[0];
+      expect(w.segments.length).toBe(5); expect(w.closed).toBe(false); expect(css(w.strokeColor)).toBe(css(v1.strokeColor) || '#000000');
+      UI.run('undo'); await sleep(5); expect(A.designItems().length).toBe(2); noErrors();
+    });
+    it('Join closes a path whose ends meet, connects two separate lines, and explains filled shapes', async () => {
+      await fresh(); T.setTool('pen'); await click(pt(2, 2)); await click(pt(4, 2)); await click(pt(3, 4)); T.finishPen(); T.setTool('select');
+      const tri = A.designItems()[0];
+      const l2 = new P.Path({ segments: [pt(3, 4), pt(2, 2)], strokeColor: '#000', strokeWidth: 9, insert: false }); A.add(l2, { select: false }); A.commit('l');
+      A.select([tri, l2]); A.joinSelection(); const t2 = A.designItems()[0]; expect(A.designItems().length).toBe(1); expect(t2.closed).toBe(true); expect(t2.segments.length).toBe(3);
+      await fresh(); const a = new P.Path({ segments: [pt(1, 1), pt(2, 1)], strokeColor: '#000', strokeWidth: 9, insert: false }); const b = new P.Path({ segments: [pt(5, 1), pt(3, 1)], strokeColor: '#000', strokeWidth: 9, insert: false });
+      A.add(a, { select: false }); A.add(b, { select: false }); A.commit('ab'); A.select([a, b]); A.joinSelection();
+      const ab = A.designItems()[0]; expect(A.designItems().length).toBe(1); expect(ab.segments.length).toBe(4); expect(ab.length).toBeCloseTo(inch(4), 0.5); // nearest ends connected
+      await fresh(); const r = rect(1, 1, 1, 1); A.select([r]); expect(A.joinSelection()).toBe(0); expect(A.designItems().length).toBe(1);
+      noErrors();
+    });
+    it('dragging a single point (direct selection) and placing pen points snap onto existing points', async () => {
+      await fresh(); const v1 = await drawV(2, 2); const r = rect(6, 3, 1, 1);
+      T.setTool('direct'); await click(pt(3, 4)); await sleep(5); // pick the V
+      const p0 = pt(2, 2); const near = pt(6, 3).add([5 / A.view.zoom, 4 / A.view.zoom]);
+      await drag(p0, near);
+      expect(v1.firstSegment.point.getDistance(pt(6, 3))).toBeLessThan(1e-6);
+      T.setTool('pen'); await click(pt(7, 4).add([4 / A.view.zoom, -3 / A.view.zoom])); await click(pt(9, 6)); T.finishPen();
+      const line = A.designItems()[A.designItems().length - 1]; expect(line.firstSegment.point.getDistance(pt(7, 4))).toBeLessThan(1e-6);
+      T.setTool('select'); noErrors();
+    });
+  });
+
   describe('Robustness', () => {
     it('every menu and panel button runs without errors', async () => {
       await fresh(); rect(1, 1, 2, 2, '#ff0000'); rect(2, 2, 2, 2, '#0000ff'); A.addText({ text: 'All', family: 'Bungee' }, pt(5, 1));

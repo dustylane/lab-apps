@@ -61,13 +61,15 @@ Drop them on the mat or use *File → Import*. They come in as real cut lines at
 
 ## Illustrator-style tools
 Selection (V), Direct selection / point editing (A), Pen (P), Rectangle (M), Ellipse (L), Polygon (Y), Star (S), Line (\\), Text (T), Hand (H / Space), Zoom (Z).
-Pathfinder: Weld, Minus front, Intersect, Exclude, Divide, Compound/Release, Offset/contour (sticker borders), Outline stroke, Smooth paths.
+Pathfinder: Join (Ctrl+J), Weld, Minus front, Intersect, Exclude, Divide, Compound/Release, Offset/contour (sticker borders), Outline stroke, Smooth paths.
+**Snap to points**: when you move a shape, drag a single point (A) or click with the Pen, a corner that comes near another shape's corner snaps onto it exactly (a pink "point" marker shows it). Hold Ctrl to place freely; *View → Snap to points* (Ctrl+Shift+U) turns it off. **Join line ends** (Ctrl+J, Pathfinder): lines whose ends touch become one path, a line whose two ends meet is closed, and two lines that don't touch are connected at their nearest ends.
+**Stroke**: set a stroke color or thickness in the Design panel (pt). A shape without a stroke gets a visible 1 pt one; thickness 0 removes it. *No fill* keeps a thin outline so the shape never disappears.
 Smart guides, align and distribute, groups, layers (hide/lock/reorder), undo/redo, copy/paste, Alt-drag to duplicate. Help → Keyboard shortcuts lists everything.
 
 Files: open and save **.kerf** projects (images included). Import PNG/JPG/WebP/SVG (sizes in mm/in/px are honored), PDF, AI and EPS, and .ttf/.otf/.woff fonts. Export SVG (all colors, or one file per color) or PNG at 300 dpi.
 
 ## Self-test
-Double-click **Self-Test.html** (or `tests/tests.html`). The app opens with a results panel and runs about 170 checks in roughly 90 seconds:
+Double-click **Self-Test.html** (or `tests/tests.html`). The app opens with a results panel and runs about 176 checks in roughly 90 seconds:
 - the cut-check rules,
 - tracing accuracy,
 - background removal,

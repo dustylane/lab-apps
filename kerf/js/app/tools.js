@@ -11,7 +11,7 @@ window.CI = window.CI || {};
   class Tools {
     constructor(app) {
       this.app = app; this.canvas = app.canvas; this.tool = 'select';
-      this.opts = { sides: 6, points: 5, inner: 0.45, radius: 0, eraseTol: 12, contiguous: true, snap: true, sliceGap: 0.03 };
+      this.opts = { sides: 6, points: 5, inner: 0.45, radius: 0, eraseTol: 12, contiguous: true, snap: true, snapPoints: true, sliceGap: 0.03 };
       this.drag = null; this.space = false; this.touches = new Map(); this.pinch = null; this.touchUI = false; this.lastTap = null; this.pen = null; this.direct = { path: null, segs: new Set() }; this.hover = null;
       const c = this.canvas;
       c.addEventListener('pointerdown', e => this.onDown(e));
@@ -36,6 +36,22 @@ window.CI = window.CI || {};
     effectiveTool() { return this.space ? 'hand' : this.tool; }
 
     // ---------- pointer ----------
+    // ---------- snap to points ----------
+    /** A lookup grid of anchor points for fast nearest-point queries. */
+    pointGrid(pts, cell) {
+      const g = new Map(); const k = (x, y) => x + ',' + y;
+      pts.forEach(p => { const key = k(Math.floor(p.x / cell), Math.floor(p.y / cell)); let a = g.get(key); if (!a) g.set(key, a = []); a.push(p); });
+      return { nearest(q, maxD) { const cx = Math.floor(q.x / cell), cy = Math.floor(q.y / cell); let best = null, bd = maxD;
+        for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) { const a = g.get(k(cx + dx, cy + dy)); if (a) for (const p of a) { const d = p.getDistance(q); if (d <= bd) { bd = d; best = p; } } }
+        return best ? { p: best, d: bd } : null; } };
+    }
+    snapTol() { return (this.touchUI ? 14 : 8) / this.z; }
+    drawSnapMark(pt) {
+      if (!pt) return; const z = this.z;
+      this.app.ui.addChild(new paper.Path.Circle({ center: pt, radius: 6 / z, strokeColor: '#ff3d7f', strokeWidth: 1.5, strokeScaling: false, fillColor: new paper.Color(1, 0.24, 0.5, 0.18) }));
+      this.app.ui.addChild(new paper.PointText({ point: pt.add([9 / z, -8 / z]), content: 'point', fontSize: 11 / z, fillColor: '#ff3d7f', fontFamily: 'sans-serif' }));
+    }
+
     // finger sizes: bigger handles and hit areas while the last input was touch
     get hr() { return this.touchUI ? 18 : 7; }
     get rotOff() { return this.touchUI ? 44 : 26; }
@@ -213,13 +229,24 @@ window.CI = window.CI || {};
       const area = app.matArea(); others.push(area);
       const xs = [], ys = []; others.forEach(b => { xs.push(b.left, b.center.x, b.right); ys.push(b.top, b.center.y, b.bottom); });
       this.drag = { mode: 'move', p0: p, last: p, b0: app.selectionBounds().clone(), xs, ys, moved: new paper.Point(0, 0) };
+      if (this.opts.snapPoints) {
+        const th = this.snapTol(); const mine = [];
+        app.selection.forEach(top => CI.geom.leafPaths(top).forEach(pp => { const m = pp.parent && pp.parent.className !== 'Layer' ? pp.parent.globalMatrix : null; (pp.className === 'CompoundPath' ? pp.children : [pp]).forEach(c => c.segments.forEach(sg => { if (mine.length < 4000) mine.push(m ? m.transform(sg.point) : sg.point.clone()); })); }));
+        const others = app.anchorPoints(app.selection);
+        if (mine.length && others.length) { this.drag.mine = mine; this.drag.grid = this.pointGrid(others, th); this.drag.th = th; }
+      }
     }
     moveDrag(p, e) {
       const d = this.drag; const app = this.app;
       let delta = p.subtract(d.p0);
       if (e.shiftKey) { if (Math.abs(delta.x) > Math.abs(delta.y)) delta.y = 0; else delta.x = 0; }
-      const guides = [];
-      if (this.opts.snap && !e.ctrlKey) {
+      const guides = []; let pointSnap = null;
+      if (d.grid && !e.ctrlKey) { // snap a corner of what you're moving exactly onto a corner of another shape
+        let best = null;
+        for (const a of d.mine) { const q = a.add(delta); const hit = d.grid.nearest(q, d.th); if (hit && (!best || hit.d < best.d)) best = { d: hit.d, from: a, to: hit.p }; }
+        if (best) { delta = best.to.subtract(best.from); pointSnap = best.to; }
+      }
+      if (this.opts.snap && !e.ctrlKey && !pointSnap) {
         const th = 6 / this.z; const b = d.b0.clone(); b.x += delta.x; b.y += delta.y;
         const snap = (vals, cands) => { let best = null; for (const v of vals) for (const c of cands) { const dd = c - v; if (Math.abs(dd) < th && (!best || Math.abs(dd) < Math.abs(best.d))) best = { d: dd, at: c }; } return best; };
         const sx = snap([b.left, b.center.x, b.right], d.xs); const sy = snap([b.top, b.center.y, b.bottom], d.ys);
@@ -231,6 +258,7 @@ window.CI = window.CI || {};
       this.draw();
       const vb = app.view.bounds;
       guides.forEach(([k, v]) => { const l = k === 'v' ? new paper.Path.Line([v, vb.top], [v, vb.bottom]) : new paper.Path.Line([vb.left, v], [vb.right, v]); l.strokeColor = GUIDE; l.strokeWidth = 1; l.strokeScaling = false; l.dashArray = [4 / this.z, 3 / this.z]; app.ui.addChild(l); });
+      this.drawSnapMark(pointSnap); d.snapped = pointSnap;
       app.emit('transforming');
     }
     scaleDrag(p, e) {
@@ -291,7 +319,16 @@ window.CI = window.CI || {};
             }
             if (e.shiftKey) { this.direct.segs.has(seg) ? this.direct.segs.delete(seg) : this.direct.segs.add(seg); }
             else if (!this.direct.segs.has(seg)) this.direct.segs = new Set([seg]);
-            this.drag = { mode: 'seg', last: p };
+            this.drag = { mode: 'seg', last: p, grab: seg };
+            if (this.opts.snapPoints) {
+              const others = []; const moving = new Set(this.direct.segs);
+              app.anchorPoints([]).forEach(q => others.push(q));
+              // leave out the points being dragged
+              const dp = this.direct.path; const m = dp.parent && dp.parent.className !== 'Layer' ? dp.parent.globalMatrix : null;
+              const movingPts = [...moving].map(sg => m ? m.transform(sg.point) : sg.point);
+              const keep = others.filter(q => !movingPts.some(mp => mp.getDistance(q) < 1e-6));
+              if (keep.length) { this.drag.grid = this.pointGrid(keep, this.snapTol()); this.drag.th = this.snapTol(); this.drag.grabStart = p.subtract(m ? m.transform(seg.point) : seg.point); }
+            }
           } else this.drag = { mode: 'handle', seg, which: hit.type, last: p };
           this.draw(); return;
         }
@@ -308,7 +345,12 @@ window.CI = window.CI || {};
     }
     directDrag(p, e) {
       const d = this.drag; const dp = this.direct.path; if (!dp) return;
-      const a = dp.globalToLocal(d.last), b = dp.globalToLocal(p); const delta = b.subtract(a);
+      let target = p; d.snapped = null;
+      if (d.mode === 'seg' && d.grid && !e.ctrlKey) { // drop the grabbed point exactly on another point
+        const want = p.subtract(d.grabStart); const hit = d.grid.nearest(want, d.th);
+        if (hit) { target = hit.p.add(d.grabStart); d.snapped = hit.p; }
+      }
+      const a = dp.globalToLocal(d.last), b = dp.globalToLocal(target); const delta = b.subtract(a);
       if (d.mode === 'seg') this.direct.segs.forEach(s => { s.point = s.point.add(delta); });
       else {
         const s = d.seg; const local = dp.globalToLocal(p).subtract(s.point);
@@ -316,7 +358,7 @@ window.CI = window.CI || {};
         if (d.which === 'handle-in') { const len = s.handleOut.length; s.handleIn = local; if (smooth) s.handleOut = local.normalize(-len); }
         else { const len = s.handleIn.length; s.handleOut = local; if (smooth) s.handleIn = local.normalize(-len); }
       }
-      d.last = p; d.changed = true; this.draw();
+      d.last = target; d.changed = true; this.draw(); this.drawSnapMark(d.snapped);
     }
     deleteSegments() {
       const dp = this.direct.path; if (!dp || !this.direct.segs.size) return false;
@@ -340,6 +382,9 @@ window.CI = window.CI || {};
       }
       const path = this.pen;
       if (path.segments.length > 2 && path.firstSegment.point.getDistance(p) * this.z < this.tapTol(9)) { path.closed = true; this.finishPen(); return; }
+      if (this.opts.snapPoints && !e.ctrlKey) { // start or continue exactly on an existing point
+        const hit = this.pointGrid(app.anchorPoints([]), this.snapTol()).nearest(p, this.snapTol()); if (hit) p = hit.p.clone();
+      }
       const seg = path.add(p); this.drag = { mode: 'pen', seg }; this.draw();
     }
     finishPen() {

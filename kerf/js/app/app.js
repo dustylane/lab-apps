@@ -203,12 +203,86 @@ window.CI = window.CI || {};
       };
       this.selection.forEach(apply); this.commit('Fill');
     }
+    /** Change stroke color and/or width. Either may be null to leave it as is; width 0 removes the stroke.
+        A shape that had no stroke gets a visible one (1 pt, in the last stroke color) instead of nothing. */
     setStroke(color, width) {
+      if (color) this.lastStroke = color;
+      const PT = CI.text.PT;
       const apply = (it) => {
-        if (CI.geom.isPathLike(it)) { it.strokeColor = color; if (width != null) it.strokeWidth = width; it.strokeScaling = true; return; }
+        if (CI.geom.isPathLike(it)) {
+          const had = !!it.strokeColor && it.strokeWidth > 0;
+          if (width != null && width <= 0) { it.strokeColor = null; return; }
+          if (color) it.strokeColor = color;
+          else if (!had) it.strokeColor = this.lastStroke || '#000000';
+          if (width != null) it.strokeWidth = width; else if (!had) it.strokeWidth = PT;
+          it.strokeScaling = true; return;
+        }
         if (it.children && !(it.data && it.data.type === 'text')) it.children.forEach(apply);
       };
       this.selection.forEach(apply); this.commit('Stroke');
+    }
+    /** Remove the fill. A shape left with no stroke would vanish, so it keeps a thin outline in its old color. */
+    setNoFill() {
+      let outlined = 0;
+      this.selection.forEach(i => CI.geom.leafPaths(i).forEach(p => {
+        const was = p.fillColor; p.fillColor = null;
+        if (!p.strokeColor || !(p.strokeWidth > 0)) { p.strokeColor = was || this.lastStroke || '#000000'; p.strokeWidth = CI.text.PT; p.strokeScaling = true; outlined++; }
+      }));
+      this.commit('No fill'); return outlined;
+    }
+    /** All anchor points (global coordinates) of the visible design, except the given items. */
+    anchorPoints(exclude = []) {
+      const pts = []; const ex = new Set(exclude);
+      this.designItems().forEach(top => {
+        if (!top.visible || ex.has(top) || top.className === 'Raster') return;
+        CI.geom.leafPaths(top).forEach(p => {
+          if (ex.has(p)) return; const m = p.parent && p.parent.className !== 'Layer' ? p.parent.globalMatrix : null;
+          const parts = p.className === 'CompoundPath' ? p.children : [p];
+          parts.forEach(c => c.segments.forEach(sg => { if (pts.length < 60000) pts.push(m ? m.transform(sg.point) : sg.point.clone()); }));
+        });
+      });
+      return pts;
+    }
+    /** Join (Ctrl+J): open paths whose ends touch become one path; a path whose two ends touch is closed.
+        With exactly two open paths that don't touch, their nearest ends are connected with a straight line. */
+    joinSelection(tol) {
+      tol = tol != null ? tol : Math.max(0.5, 6 / this.view.zoom);
+      const src = []; this.selection.forEach(i => CI.geom.leafPaths(i).forEach(p => { if (p.className === 'Path' && !p.closed && p.segments.length >= 2 && !(p.parent && p.parent.className === 'CompoundPath')) src.push(p); }));
+      if (!src.length) { this.toast(this.selection.length ? 'Join works on open paths (lines). For filled shapes use Weld.' : 'Select the lines to join.', 'warn'); return 0; }
+      const style = src[0]; const firstTop = this.topLevel(src[0]); const at = firstTop ? firstTop.index : this.design.children.length;
+      let paths = src.map(p => CI.geom.globalCopy(p));
+      let joins = 0, closes = 0;
+      const near = (a, b) => a.getDistance(b) <= tol;
+      let again = true;
+      while (again) {
+        again = false;
+        outer: for (let i = 0; i < paths.length; i++) for (let j = 0; j < paths.length; j++) {
+          if (i === j) continue; const a = paths[i], b = paths[j];
+          const A0 = a.firstSegment.point, A1 = a.lastSegment.point, B0 = b.firstSegment.point, B1 = b.lastSegment.point;
+          if (near(A1, B0) || near(A1, B1) || near(A0, B0) || near(A0, B1)) { a.join(b, tol); paths.splice(j, 1); joins++; again = true; break outer; }
+        }
+      }
+      if (!joins && paths.length === 2) { // connect the nearest ends (like Illustrator)
+        const [a, b] = paths; const d = (p, q) => p.getDistance(q);
+        const opts = [[d(a.lastSegment.point, b.firstSegment.point), 0], [d(a.lastSegment.point, b.lastSegment.point), 1], [d(a.firstSegment.point, b.firstSegment.point), 2], [d(a.firstSegment.point, b.lastSegment.point), 3]].sort((x, y) => x[0] - y[0]);
+        const k = opts[0][1]; if (k === 1) b.reverse(); else if (k === 2) a.reverse(); else if (k === 3) { a.reverse(); b.reverse(); }
+        a.join(b, 0); paths = [a]; joins++;
+      }
+      paths.forEach(p => {
+        if (!p.closed && p.segments.length > 2 && near(p.firstSegment.point, p.lastSegment.point)) { p.firstSegment.handleIn = p.lastSegment.handleIn; p.lastSegment.remove(); p.closed = true; closes++; }
+        else if (p.closed) closes++;
+      });
+      if (!joins && !closes) { this.toast('No line ends touch. Move an end onto the other (it snaps), or select just two lines to connect them.', 'warn'); return 0; }
+      const out = paths.map(p => {
+        p.strokeColor = style.strokeColor; p.strokeWidth = style.strokeWidth; p.strokeCap = style.strokeCap; p.strokeJoin = style.strokeJoin; p.strokeScaling = true;
+        p.fillColor = p.closed && style.fillColor ? style.fillColor : style.fillColor || null;
+        p.data = { name: p.closed ? 'Joined shape' : 'Joined line' }; return p;
+      });
+      src.forEach(p => { const top = this.topLevel(p); p.remove(); if (top && top !== p && top.className === 'Group' && !CI.geom.leafPaths(top).length) top.remove(); });
+      out.forEach((p, i) => this.design.insertChild(Math.min(at + i, this.design.children.length), p));
+      this.select(out); this.commit('Join');
+      this.toast(`Joined ${src.length} line${src.length === 1 ? '' : 's'} into ${out.length} path${out.length === 1 ? '' : 's'}${closes ? ' (closed)' : ''}.`, 'ok');
+      return joins + closes;
     }
     setVisible(item, v) { item.visible = v; if (!v) this.selection = this.selection.filter(i => i !== item); this.commit(v ? 'Show' : 'Hide'); }
     setLocked(item, v) { item.locked = v; if (v) this.selection = this.selection.filter(i => i !== item); this.commit(v ? 'Lock' : 'Unlock'); }

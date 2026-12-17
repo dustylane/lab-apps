@@ -3,7 +3,7 @@ window.CI = window.CI || {};
 (function (CI) {
   'use strict';
   const U = CI.util; const UPI = U.UPI;
-  CI.VERSION = '2026.12.13-1';
+  CI.VERSION = '2026.12.17-1';
   CI.COMPACT_QUERY = '(max-width: 760px), (pointer: coarse) and (max-width: 1100px), (pointer: coarse) and (max-height: 520px)';
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -51,8 +51,8 @@ window.CI = window.CI || {};
     ['File', [['new', 'New design…'], ['open', 'Open project…', 'Ctrl+O'], ['save', 'Save project', 'Ctrl+S'], '-', ['import', 'Import image / SVG / PDF / EPS / font…', 'Ctrl+I'], '-', ['exportSVG', 'Export SVG for Design Space', 'Ctrl+E'], ['exportColors', 'Export each color as SVG'], ['exportPNG', 'Export PNG (300 dpi)'], '-', ['restore', 'Restore autosave']]],
     ['Edit', [['undo', 'Undo', 'Ctrl+Z'], ['redo', 'Redo', 'Ctrl+Shift+Z'], '-', ['cut', 'Cut', 'Ctrl+X'], ['copy', 'Copy', 'Ctrl+C'], ['paste', 'Paste', 'Ctrl+V'], ['duplicate', 'Duplicate', 'Ctrl+D'], ['delete', 'Delete', 'Del'], '-', ['selectAll', 'Select all', 'Ctrl+A'], ['deselect', 'Deselect', 'Esc'], '-', ['myVinyl', 'My vinyl colors…'], ['snapVinyl', 'Snap colors to my vinyl']]],
     ['Object', [['group', 'Group', 'Ctrl+G'], ['ungroup', 'Ungroup', 'Ctrl+Shift+G'], '-', ['front', 'Bring to front', 'Ctrl+Shift+]'], ['forward', 'Bring forward', 'Ctrl+]'], ['backward', 'Send backward', 'Ctrl+['], ['back', 'Send to back', 'Ctrl+Shift+['], '-', ['flipH', 'Flip horizontal'], ['flipV', 'Flip vertical'], ['rot90', 'Rotate 90° clockwise'], '-', ['compound', 'Make compound path', 'Ctrl+8'], ['release', 'Release compound path'], ['outlines', 'Convert text to outlines', 'Ctrl+Shift+O'], ['separate', 'Separate traced colors'], '-', ['fitMat', 'Fit to mat'], ['copiesFill', 'Fill the mat with copies']]],
-    ['Pathfinder', [['weld', 'Weld (unite)'], ['minus', 'Minus front'], ['intersect', 'Intersect'], ['exclude', 'Exclude'], ['divide', 'Divide'], '-', ['offsetDlg', 'Offset / contour…'], ['outlineStroke', 'Outline stroke'], ['smooth', 'Smooth paths'], '-', ['sliceTop', 'Slice (top object cuts)'], ['bridges', 'Stencil bridges'], '-', ['expandThin', 'Expand thin lines'], ['bolder', 'Make bolder'], '-', ['weedBox', 'Add / update weed box'], ['weedRemove', 'Remove weed boxes'], '-', ['regAdd', 'Add registration marks'], ['regRemove', 'Remove registration marks']]],
-    ['View', [['zoomFit', 'Fit mat', 'Ctrl+0'], ['zoomSel', 'Fit selection', 'Ctrl+2'], ['zoom100', 'Actual size', 'Ctrl+1'], '-', ['cutPreview', 'Cut preview (outline)', 'Ctrl+Y'], ['mockup', 'Shirt mockup…', 'Ctrl+M'], ['wizard', 'Start wizard…'], ['matsPreview', 'Preview mats…'], ['snap', 'Smart guides on/off', 'Ctrl+U']]],
+    ['Pathfinder', [['join', 'Join line ends', 'Ctrl+J'], '-', ['weld', 'Weld (unite)'], ['minus', 'Minus front'], ['intersect', 'Intersect'], ['exclude', 'Exclude'], ['divide', 'Divide'], '-', ['offsetDlg', 'Offset / contour…'], ['outlineStroke', 'Outline stroke'], ['smooth', 'Smooth paths'], '-', ['sliceTop', 'Slice (top object cuts)'], ['bridges', 'Stencil bridges'], '-', ['expandThin', 'Expand thin lines'], ['bolder', 'Make bolder'], '-', ['weedBox', 'Add / update weed box'], ['weedRemove', 'Remove weed boxes'], '-', ['regAdd', 'Add registration marks'], ['regRemove', 'Remove registration marks']]],
+    ['View', [['zoomFit', 'Fit mat', 'Ctrl+0'], ['zoomSel', 'Fit selection', 'Ctrl+2'], ['zoom100', 'Actual size', 'Ctrl+1'], '-', ['cutPreview', 'Cut preview (outline)', 'Ctrl+Y'], ['mockup', 'Shirt mockup…', 'Ctrl+M'], ['wizard', 'Start wizard…'], ['matsPreview', 'Preview mats…'], ['snap', 'Smart guides on/off', 'Ctrl+U'], ['snapPoints', 'Snap to points on/off', 'Ctrl+Shift+U']]],
     ['Help', [['shortcuts', 'Keyboard shortcuts', '?'], ['dsGuide', 'Sending to Design Space'], ['about', 'About & open-source licenses']]],
   ];
 
@@ -158,7 +158,9 @@ window.CI = window.CI || {};
         checkNow: () => a.runCutCheck(),
         loadFont: () => $('#file-font').click(),
         systemFonts: async () => { try { const n = await CI.fonts.loadSystemFonts(); this.toast(n + ' installed font families available.', 'ok'); this.renderDesign(true); } catch (e) { this.toast(e.message, 'warn'); } },
-        noFill: () => { a.selection.forEach(i => CI.geom.leafPaths(i).forEach(p => p.fillColor = null)); a.commit('No fill'); },
+        noFill: () => { const n = a.setNoFill(); if (n) this.toast('Fill removed. Kept a thin outline so the shape stays visible; set its stroke below.', 'info'); this.renderDesign(true); },
+        join: () => a.joinSelection(),
+        snapPoints: () => { t.opts.snapPoints = !t.opts.snapPoints; this.toast('Snap to points ' + (t.opts.snapPoints ? 'on' : 'off')); },
         noStroke: () => { a.selection.forEach(i => CI.geom.leafPaths(i).forEach(p => p.strokeColor = null)); a.commit('No stroke'); },
         bgAuto: async () => { const r = a.selectedRaster(); if (!r) return this.toast('Select an image first.', 'warn'); const n = await a.removeBackground(r, this.img.bgTol); this.toast(n ? `Removed ${n.toLocaleString()} background pixels.` : 'No plain background found — use the Magic eraser instead.', n ? 'ok' : 'warn'); },
         eraserTool: () => t.setTool('eraser'),
@@ -483,6 +485,7 @@ window.CI = window.CI || {};
       const b = (act, icon, label, title) => `<button class="btn btn-col" data-action="${act}" title="${esc(title || label)}">${I[icon]}${label}</button>`;
       return `<div class="grid5">${b('weld', 'unite', 'Weld', 'Weld / Unite — merge into one cut shape')}${b('minus', 'minus', 'Minus', 'Minus front — cut the top shapes out of the bottom one')}${b('intersect', 'intersect', 'Intersect', 'Keep only the overlap')}${b('exclude', 'exclude', 'Exclude', 'Remove the overlap')}${b('divide', 'divide', 'Divide', 'Split into all overlapping pieces')}</div>
         <div class="grid3"><button class="btn small" data-action="compound">Compound</button><button class="btn small" data-action="release">Release</button><button class="btn small" data-action="separate" title="Split a multi-color trace into separate layers">Split colors</button></div>
+        <div class="row"><button class="btn small" data-action="join" title="Join (Ctrl+J): lines whose ends touch become one path; two lines that don't touch get connected">Join line ends</button><span class="help">Ends snap together when you drag them close</span></div>
         <p class="help"><b>Offset / contour</b> — sticker borders, thickening, layered backing</p>
         <div class="row"><label class="field" style="width:120px"><span>in</span><input type="number" step="0.0625" data-off="dist" value="${this.offset.dist}"></label>
           <label class="help"><input type="checkbox" data-off="fillHoles" ${this.offset.fillHoles ? 'checked' : ''}> Solid</label>
@@ -876,7 +879,7 @@ window.CI = window.CI || {};
           'c': () => this.run('copy'), 'x': () => this.run('cut'), 'v': () => this.run('paste'), 'd': () => this.run('duplicate'), 'a': () => this.run('selectAll'),
           'g': () => this.run(e.shiftKey ? 'ungroup' : 'group'), 's': () => this.run('save'), 'o': () => this.run(e.shiftKey ? 'outlines' : 'open'), 'i': () => this.run('import'), 'e': () => this.run('exportSVG'),
           '0': () => this.run('zoomFit'), '1': () => this.run('zoom100'), '2': () => this.run('zoomSel'), '=': () => this.run('zoomIn'), '+': () => this.run('zoomIn'), '-': () => this.run('zoomOut'),
-          ']': () => this.run(e.shiftKey ? 'front' : 'forward'), '[': () => this.run(e.shiftKey ? 'back' : 'backward'), '}': () => this.run('front'), '{': () => this.run('back'), '8': () => this.run('compound'), 'u': () => this.run('snap'), 'm': () => this.run('mockup'),
+          ']': () => this.run(e.shiftKey ? 'front' : 'forward'), '[': () => this.run(e.shiftKey ? 'back' : 'backward'), '}': () => this.run('front'), '{': () => this.run('back'), '8': () => this.run('compound'), 'u': () => this.run(e.shiftKey ? 'snapPoints' : 'snap'), 'j': () => this.run('join'), 'm': () => this.run('mockup'),
         };
         if (mod && map[k]) { e.preventDefault(); map[k](); return; }
         if (mod) return;
